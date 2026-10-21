@@ -22,13 +22,24 @@ export type ChatSettingsStore = {
   setChimeChance: (chatId: number, chance: number, updatedByUserId?: number | null) => void;
   setDigestModel: (chatId: number, model: string, updatedByUserId?: number | null) => void;
   clearDigestModel: (chatId: number) => boolean;
+  // Крок самоеволюції промпту: після скількох повідомлень людей робити крок.
+  // null — еволюція в цьому чаті вимкнена.
+  getEvolveEvery: (chatId: number) => number | null;
+  setEvolveEvery: (chatId: number, every: number, updatedByUserId?: number | null) => void;
+  clearEvolveEvery: (chatId: number) => boolean;
 };
 
 export function makeChatSettingsStore(db: Db): ChatSettingsStore {
   const getStmt = db.prepare(
-    "SELECT model, persona, digest_max_count, digest_model, chime_chance FROM chat_settings WHERE chat_id = ?",
+    "SELECT model, persona, digest_max_count, digest_model, chime_chance, evolve_every FROM chat_settings WHERE chat_id = ?",
   );
-  type Column = "model" | "persona" | "digest_max_count" | "digest_model" | "chime_chance";
+  type Column =
+    | "model"
+    | "persona"
+    | "digest_max_count"
+    | "digest_model"
+    | "chime_chance"
+    | "evolve_every";
   const upsert = (column: Column) =>
     db.prepare(
       `INSERT INTO chat_settings (chat_id, ${column}, updated_at, updated_by_user_id)
@@ -52,6 +63,8 @@ export function makeChatSettingsStore(db: Db): ChatSettingsStore {
   const setDigestModelStmt = upsert("digest_model");
   const clearDigestModelStmt = clear("digest_model");
   const setChimeStmt = upsert("chime_chance");
+  const setEvolveStmt = upsert("evolve_every");
+  const clearEvolveStmt = clear("evolve_every");
 
   const get = (chatId: number) =>
     getStmt.get(chatId) as
@@ -61,6 +74,7 @@ export function makeChatSettingsStore(db: Db): ChatSettingsStore {
           digest_max_count: number | null;
           digest_model: string | null;
           chime_chance: number | null;
+          evolve_every: number | null;
         }
       | undefined;
 
@@ -92,5 +106,11 @@ export function makeChatSettingsStore(db: Db): ChatSettingsStore {
       setDigestModelStmt.run(chatId, model, Date.now(), updatedByUserId);
     },
     clearDigestModel: (chatId) => clearDigestModelStmt.run(Date.now(), chatId).changes > 0,
+
+    getEvolveEvery: (chatId) => get(chatId)?.evolve_every ?? null,
+    setEvolveEvery: (chatId, every, updatedByUserId = null) => {
+      setEvolveStmt.run(chatId, every, Date.now(), updatedByUserId);
+    },
+    clearEvolveEvery: (chatId) => clearEvolveStmt.run(Date.now(), chatId).changes > 0,
   };
 }

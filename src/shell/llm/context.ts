@@ -1,6 +1,6 @@
 import { formatKyivNow } from "../time.js";
 import type { CacheTtl, ImageContent, SystemBlock, UserContent } from "./anthropic.js";
-import { renderInstructionsBlock } from "./persona.js";
+import { renderAdaptationBlock, renderInstructionsBlock } from "./persona.js";
 import { type ProfileEntry, renderProfilesBlock } from "./profiles.js";
 import type { ThreadMessage } from "./thread.js";
 
@@ -27,6 +27,9 @@ export type RequestOptions = {
   // Спеціальні інструкції адміна: йдуть у блок чату разом із профілями, а не в
   // персону, щоб персона лишалась спільним кешем для всіх чатів.
   instructions?: readonly string[];
+  // Шар адаптації чату («Кицюня, еволюціонуй»): іде в блок чату після
+  // профілів. Змінюється раз на сотні повідомлень, окремий брейкпойнт не вартий.
+  adaptation?: { text: string; version: number };
   cacheTtl?: CacheTtl;
   // Кешувати блок останніх повідомлень: має сенс лише з якореним вікном,
   // інакше префікс не збігається ніколи.
@@ -109,7 +112,7 @@ export function buildLlmRequest(
 
   // System розколотий на блоки:
   //   [0] persona — стабільний префікс, спільний для чатів, кешуємо.
-  //   [1] блок чату: інструкції + профілі — до наступної зміни, кешуємо.
+  //   [1] блок чату: інструкції + профілі + шар адаптації — до наступної зміни, кешуємо.
   //   [2] останні повідомлення — стабільні між кроками якоря, кешуємо.
   //   [3] час + гілка — мінливий хвіст, без кешу.
   // Порожні блоки не додаємо, щоб не платити за порожній text.
@@ -131,6 +134,7 @@ export function buildLlmRequest(
   const chatSections = [
     renderInstructionsBlock(opts.instructions ?? []),
     renderProfilesBlock(profiles),
+    opts.adaptation ? renderAdaptationBlock(opts.adaptation.text, opts.adaptation.version) : "",
   ].filter((s) => s.length > 0);
   if (chatSections.length > 0) {
     system.push({ type: "text", text: chatSections.join("\n\n"), cache_control: cache });

@@ -175,6 +175,33 @@ describe("invokeChime", () => {
     );
   });
 
+  it("shows the chat's adaptation layer in the cached chat block", async () => {
+    const { deps, ctx, calls } = make("мовчу");
+    deps.adaptationStore = {
+      latest: (chatId) =>
+        chatId === -1
+          ? {
+              chatId,
+              version: 2,
+              ts: NOON,
+              text: "Тут я коротка.",
+              note: "",
+              fromMsgId: 1,
+              toMsgId: 4,
+              toTs: NOON,
+              count: 4,
+              trigger: "auto",
+              model: "m",
+              costUsd: null,
+            }
+          : null,
+    };
+    await invokeChime(ctx, -1, deps);
+    const system = calls[0]?.system as Array<{ text: string; cache_control?: unknown }>;
+    expect(system[1]?.text).toContain("Тут я коротка.");
+    expect(system[1]?.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+  });
+
   it("uses the chat's model override", async () => {
     const { deps, ctx, calls } = make("мовчу");
     deps.chatSettings.setModel(-1, "claude-opus-5-5");

@@ -109,6 +109,9 @@ function makeBaseDeps(overrides: Partial<InvokeLlmDeps> = {}): InvokeLlmDeps {
       clearDigestModel: vi.fn(),
       getChimeChance: vi.fn(() => 0),
       setChimeChance: vi.fn(),
+      getEvolveEvery: vi.fn(() => null),
+      setEvolveEvery: vi.fn(),
+      clearEvolveEvery: vi.fn(),
     },
     persona: () => "P",
     defaultDailyLimit: 100,
@@ -1469,6 +1472,9 @@ describe("invokeLlmReply: per-chat model", () => {
         clearDigestModel: vi.fn(),
         getChimeChance: vi.fn(() => 0),
         setChimeChance: vi.fn(),
+        getEvolveEvery: vi.fn(() => null),
+        setEvolveEvery: vi.fn(),
+        clearEvolveEvery: vi.fn(),
       },
     });
     await invokeLlmReply(ctx, 999, d);
@@ -1509,6 +1515,9 @@ describe("invokeLlmReply: per-chat model", () => {
         clearDigestModel: vi.fn(),
         getChimeChance: vi.fn(() => 0),
         setChimeChance: vi.fn(),
+        getEvolveEvery: vi.fn(() => null),
+        setEvolveEvery: vi.fn(),
+        clearEvolveEvery: vi.fn(),
       },
     });
     await invokeLlmReply(ctx, 999, d);

@@ -787,6 +787,76 @@ describe("fixedRules: chat_model", () => {
   });
 });
 
+describe("fixedRules: evolution commands", () => {
+  const admin = buildState({ policy: { adminUserId: 300 } });
+  const base = { replyTo: 100, chatId: 200 };
+
+  function runAll(text: string, state = admin) {
+    const full = buildInput({ text });
+    for (const rule of fixedRules) {
+      const m = rule.pattern.exec(full.text);
+      if (m) return { name: rule.name, actions: rule.produce(full, m, state) };
+    }
+    return null;
+  }
+
+  it("turns evolution on with the default or an explicit step", () => {
+    expect(runAll("Кицюня, еволюціонуй")).toEqual({
+      name: "evolve_on",
+      actions: [{ kind: "set_evolve", ...base }],
+    });
+    expect(runAll("Кицюня, еволюціонуй 500!")).toEqual({
+      name: "evolve_on",
+      actions: [{ kind: "set_evolve", ...base, every: 500 }],
+    });
+  });
+
+  it("runs one step now, before the on-rule can swallow it", () => {
+    expect(runAll("Кицюня, еволюціонуй зараз")).toEqual({
+      name: "evolve_now",
+      actions: [{ kind: "evolve_now", ...base }],
+    });
+  });
+
+  it("turns evolution off without matching the on-rule", () => {
+    expect(runAll("Кицюня, не еволюціонуй")).toEqual({
+      name: "evolve_off",
+      actions: [{ kind: "stop_evolve", ...base }],
+    });
+  });
+
+  it("shows, lists, rolls back and resets via «еволюція»", () => {
+    expect(runAll("Кицюня, еволюція")?.actions).toEqual([{ kind: "show_evolution", ...base }]);
+    expect(runAll("Кицюня, еволюція?")?.actions).toEqual([{ kind: "show_evolution", ...base }]);
+    expect(runAll("Кицюня, еволюція історія")?.actions).toEqual([
+      { kind: "list_evolution", ...base },
+    ]);
+    expect(runAll("Кицюня, еволюція відкоти")?.actions).toEqual([
+      { kind: "rollback_evolution", ...base },
+    ]);
+    expect(runAll("Кицюня, еволюцію скинь")?.actions).toEqual([
+      { kind: "reset_evolution", ...base },
+    ]);
+  });
+
+  it("does not confuse «еволюціонуй» with «еволюція»", () => {
+    expect(runAll("Кицюня, еволюціонуй")?.name).toBe("evolve_on");
+    expect(runAll("Кицюня, еволюція")?.name).toBe("evolution");
+  });
+
+  it("is silently ignored for non-admins", () => {
+    const user = buildState({ policy: { adminUserId: 999 } });
+    for (const text of [
+      "Кицюня, еволюціонуй",
+      "Кицюня, еволюціонуй зараз",
+      "Кицюня, не еволюціонуй",
+      "Кицюня, еволюція скинь",
+    ]) {
+      expect(runAll(text, user)?.actions).toEqual([]);
+    }
+  });
+});
+
 describe("fixedRules: chat_persona", () => {
   const rule = findRule("chat_persona");
   const admin = buildState({ policy: { adminUserId: 300 } });

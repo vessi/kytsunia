@@ -126,6 +126,23 @@ const envSchema = z.object({
   KYTSUNIA_SEARCH_MAX_USES: envValue(z.coerce.number().int().positive().default(3)),
   // Скільки слотів добового ліміту зʼїдає відповідь з пошуком.
   KYTSUNIA_SEARCH_WEIGHT: envValue(z.coerce.number().int().positive().default(3)),
+  // Самоеволюція промпту під чат. Вмикається командою на чат; цей прапорець —
+  // лише аварійний вимикач для всіх чатів одразу.
+  KYTSUNIA_EVOLVE_ENABLED: envValue(
+    z
+      .string()
+      .default("true")
+      .transform((v) => v === "true" || v === "1"),
+  ),
+  // Крок за замовчуванням: після скількох повідомлень людей робити крок.
+  KYTSUNIA_EVOLVE_EVERY: envValue(z.coerce.number().int().positive().default(200)),
+  KYTSUNIA_EVOLVE_MAX_EVERY: envValue(z.coerce.number().int().positive().default(2000)),
+  // Стеля транскрипту за один крок: при великому кроці беремо лише останні.
+  KYTSUNIA_EVOLVE_MAX_WINDOW: envValue(z.coerce.number().int().positive().default(400)),
+  KYTSUNIA_EVOLVE_MODEL: envValue(z.string().default("claude-sonnet-5")),
+  // Стеля довжини шару в символах: довший відкидаємо, щоб не роздувати промпт.
+  KYTSUNIA_EVOLVE_MAX_CHARS: envValue(z.coerce.number().int().positive().default(2000)),
+  KYTSUNIA_EVOLVE_MAX_TOKENS: envValue(z.coerce.number().int().positive().default(1500)),
 });
 
 export type Config = z.infer<typeof envSchema>;

@@ -241,6 +241,9 @@ describe("invokeDigest", () => {
         clearDigestModel: vi.fn(),
         getChimeChance: vi.fn(() => 0),
         setChimeChance: vi.fn(),
+        getEvolveEvery: vi.fn(() => null),
+        setEvolveEvery: vi.fn(),
+        clearEvolveEvery: vi.fn(),
       },
       ...overrides,
     };

@@ -1,5 +1,6 @@
 import type { Context } from "grammy";
 import type { Logger } from "../logger.js";
+import type { AdaptationStore } from "../storage/chat-adaptations.js";
 import type { ChatSettingsStore } from "../storage/chat-settings.js";
 import type { Db } from "../storage/db.js";
 import type { InstructionStore } from "../storage/instructions.js";
@@ -9,7 +10,7 @@ import type { RegularsStore } from "../storage/regulars.js";
 import { formatKyivNow, startOfKyivDay } from "../time.js";
 import type { CacheTtl, LlmClient, SystemBlock } from "./anthropic.js";
 import { renderTranscript } from "./digest.js";
-import { renderInstructionsBlock } from "./persona.js";
+import { renderAdaptationBlock, renderInstructionsBlock } from "./persona.js";
 import { calculateCost } from "./pricing.js";
 import { collectChatProfiles, renderProfilesBlock } from "./profiles.js";
 
@@ -29,6 +30,8 @@ export type ChimeDeps = {
   chatSettings: ChatSettingsStore;
   regularsStore: RegularsStore;
   instructionStore: InstructionStore;
+  // Шар адаптації чату, якщо еволюція щось уже надумала.
+  adaptationStore?: Pick<AdaptationStore, "latest">;
   model: string;
   digestModel: string;
   persona: (model: string, digestModel: string, character: string | null) => string;
@@ -69,9 +72,11 @@ export async function invokeChime(ctx: Context, chatId: number, deps: ChimeDeps)
   const digestModel = deps.chatSettings.getDigestModel(chatId) ?? deps.digestModel;
   const cache = { type: "ephemeral" as const, ttl: deps.cacheTtl };
   const persona = deps.persona(model, digestModel, deps.chatSettings.getPersona(chatId));
+  const adaptation = deps.adaptationStore?.latest(chatId) ?? null;
   const chatSections = [
     renderInstructionsBlock(deps.instructionStore.list(chatId).map((i) => i.text)),
     renderProfilesBlock(collectChatProfiles(deps.regularsStore, chatId, deps.botUserId)),
+    adaptation ? renderAdaptationBlock(adaptation.text, adaptation.version) : "",
   ].filter((s) => s.length > 0);
   const transcript = renderTranscript(rows, (id) => deps.photoDescriptions?.get(id) ?? null);
   const system: SystemBlock[] = [

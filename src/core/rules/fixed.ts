@@ -354,6 +354,56 @@ export const fixedRules: FixedRule[] = [
     },
   },
   {
+    // «Кицюня, еволюціонуй зараз» — один крок самоеволюції промпту негайно,
+    // навіть якщо автоматична еволюція в чаті вимкнена. Admin only.
+    name: "evolve_now",
+    pattern: /(К|к)ицюн(я|ю), еволюціонуй зараз(?:[!?.\s,]|$)/,
+    produce: (input, _match, state) => {
+      if (state.policy.adminUserId !== input.senderId) return [];
+      return [{ kind: "evolve_now", replyTo: input.messageId, chatId: input.chatId }];
+    },
+  },
+  {
+    // «Кицюня, еволюціонуй» — увімкнути самоеволюцію в цьому чаті з кроком за
+    // замовчуванням; «Кицюня, еволюціонуй 500» — свій крок. Admin only.
+    name: "evolve_on",
+    pattern: /(К|к)ицюн(я|ю), еволюціонуй(?:[\s,:]+(\d+))?[\s!?.]*$/,
+    produce: (input, match, state) => {
+      if (state.policy.adminUserId !== input.senderId) return [];
+      const base = { replyTo: input.messageId, chatId: input.chatId };
+      const every = match[3] === undefined ? undefined : Number.parseInt(match[3], 10);
+      return [{ kind: "set_evolve", ...base, ...(every !== undefined ? { every } : {}) }];
+    },
+  },
+  {
+    // «Кицюня, не еволюціонуй» — вимкнути; шар, що вже є, лишається. Admin only.
+    name: "evolve_off",
+    pattern: /(К|к)ицюн(я|ю), не еволюціонуй(?:[!?.\s,]|$)/,
+    produce: (input, _match, state) => {
+      if (state.policy.adminUserId !== input.senderId) return [];
+      return [{ kind: "stop_evolve", replyTo: input.messageId, chatId: input.chatId }];
+    },
+  },
+  {
+    // «Кицюня, еволюція» — статус і поточний шар; «… історія» — версії;
+    // «… відкоти» — прибрати останню версію; «… скинь» — забути все й
+    // вимкнути. Admin only. «еволюціонуй» сюди не підходить: після «еволюці»
+    // має йти я/ю/ї.
+    name: "evolution",
+    pattern: /(К|к)ицюн(я|ю), еволюці[яюї](?:\s*[!?.]*$|[\s:,]+(.+?)[\s!?.]*$)/,
+    produce: (input, match, state) => {
+      if (state.policy.adminUserId !== input.senderId) return [];
+      const base = { replyTo: input.messageId, chatId: input.chatId };
+      const arg = (match[3] ?? "").trim().toLowerCase();
+      if (/^(скинь|скинути|забудь)$/.test(arg)) return [{ kind: "reset_evolution", ...base }];
+      if (/^(відкоти|відкотись|відкотити|назад)$/.test(arg)) {
+        return [{ kind: "rollback_evolution", ...base }];
+      }
+      if (/^(історія|версії|історію)$/.test(arg)) return [{ kind: "list_evolution", ...base }];
+      return [{ kind: "show_evolution", ...base }];
+    },
+  },
+  {
     // «Кицюня, ліміт дайджесту» — показати стелю повідомлень; «… 200» — задати;
     // «… скинь» — дефолт з конфіга. Нуль чи не число — показати. Admin only.
     name: "digest_max",

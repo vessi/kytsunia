@@ -5,6 +5,13 @@ import { type AnnounceDeps, announce } from "./llm/announce.js";
 import { type ChatsOverviewDeps, describeChats, renderOverview } from "./llm/chats-overview.js";
 import type { InvokeDigestDeps } from "./llm/digest.js";
 import { invokeDigest } from "./llm/digest.js";
+import {
+  EVOLVE_MIN_MESSAGES,
+  type EvolveDeps,
+  type EvolveResult,
+  evolutionProgress,
+  invokeEvolution,
+} from "./llm/evolve.js";
 import type { InvokeLlmDeps } from "./llm/invoke.js";
 import { invokeLlmReply } from "./llm/invoke.js";
 import { modelChoicesHelp, resolveModel } from "./llm/models.js";
@@ -23,10 +30,12 @@ import type { OptOutsStore } from "./storage/opt-outs.js";
 import type { RegularsStore } from "./storage/regulars.js";
 import type { DynamicRuleStore } from "./storage/rules.js";
 import type { UsersStore } from "./storage/users.js";
-import { formatKyivDate, startOfKyivDay } from "./time.js";
+import { formatKyivDate, formatKyivTime, startOfKyivDay } from "./time.js";
 import { formatUsageReport } from "./usage-report.js";
 
 const CHAT_ADMIN_REFRESH_INTERVAL_MS = 24 * 3600_000;
+// Нижня межа кроку еволюції: частіше — це вже не спостереження, а шум.
+const EVOLVE_MIN_EVERY = 20;
 
 // 0.05 → «5%», 0.015 → «1.5%».
 function pct(chance: number): string {
@@ -69,7 +78,63 @@ export type ExecuteDeps = {
   // Коли адмін чату востаннє оновлював профілі: раз на добу. У памʼяті — після
   // рестарту можна ще раз, це прийнятно.
   profileRefreshByChatAdminAt: Map<number, number>;
+  // Самоеволюція промпту під чат.
+  evolve: EvolveDeps;
+  evolveMaxEvery: number;
 };
+
+/** Технічний підсумок кроку еволюції для адміна (репліка в чат іде окремо). */
+export function describeEvolveResult(r: EvolveResult): string {
+  switch (r.kind) {
+    case "done":
+      return `Версія ${r.version} за ${r.count} повідомлень, $${r.costUsd.toFixed(3)}.`;
+    case "skipped":
+      switch (r.reason) {
+        case "too_few":
+          return `Замало повідомлень, щоб щось зрозуміти: треба хоча б ${EVOLVE_MIN_MESSAGES}.`;
+        case "in_progress":
+          return "Уже думаю над цим чатом, зачекай.";
+        case "disabled":
+          return "Еволюцію вимкнено глобально (KYTSUNIA_EVOLVE_ENABLED).";
+        case "global_cap":
+          return "Добова стеля викликів вичерпана, спробую пізніше.";
+      }
+      break;
+    case "failed":
+      switch (r.reason) {
+        case "format":
+          return "Модель не дотримала формату, шар не змінила.";
+        case "opsec":
+          return "Модель написала щось із забороненого, шар не змінила.";
+        case "too_long":
+          return "Вийшло задовго, шар не змінила.";
+        case "error":
+          return "Крок не вдався, глянь логи.";
+      }
+  }
+  return "Щось пішло не так.";
+}
+
+function runEvolutionStep(ctx: Context, chatId: number, replyTo: number, deps: ExecuteDeps): void {
+  const api = ctx.api;
+  void invokeEvolution(api, chatId, deps.evolve, {
+    trigger: "manual",
+    requestedByUserId: ctx.from?.id ?? 0,
+    requestedByName: ctx.from?.first_name ?? "",
+  })
+    .then((r) =>
+      api.sendMessage(chatId, describeEvolveResult(r), {
+        reply_parameters: { message_id: replyTo },
+      }),
+    )
+    .catch((err) => {
+      deps.evolve.log.error(
+        { err: err instanceof Error ? err.message : err, chatId },
+        "evolution step failed",
+      );
+      return api.sendMessage(chatId, "Еволюція зламалась, глянь логи.");
+    });
+}
 
 export function toMessageInput(ctx: Context): MessageInput | null {
   const m = ctx.message;
@@ -639,5 +704,127 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
     case "invoke_roster":
       await invokeRoster(ctx, action.replyTo, deps.invokeRosterDeps);
       return;
+
+    case "set_evolve": {
+      if (!deps.evolve.enabled) {
+        await ctx.reply("Еволюцію вимкнено глобально (KYTSUNIA_EVOLVE_ENABLED).", {
+          reply_to_message_id: action.replyTo,
+        });
+        return;
+      }
+      const every = Math.min(
+        deps.evolveMaxEvery,
+        Math.max(EVOLVE_MIN_EVERY, action.every ?? deps.evolve.defaultEvery),
+      );
+      deps.chatSettings.setEvolveEvery(action.chatId, every, ctx.from?.id ?? null);
+      const latest = deps.evolve.adaptationStore.latest(action.chatId);
+      if (latest) {
+        await ctx.reply(
+          `Еволюціоную тут кожні ${every} повідомлень. Зараз у мене версія ${latest.version}.`,
+          { reply_to_message_id: action.replyTo },
+        );
+        return;
+      }
+      if (deps.evolve.state.inProgress.has(action.chatId)) {
+        await ctx.reply(`Еволюціоную тут кожні ${every} повідомлень. Перший крок уже роблю.`, {
+          reply_to_message_id: action.replyTo,
+        });
+        return;
+      }
+      await ctx.reply(
+        `Добре, еволюціоную тут кожні ${every} повідомлень. Спершу роздивлюсь, що тут було.`,
+        { reply_to_message_id: action.replyTo },
+      );
+      runEvolutionStep(ctx, action.chatId, action.replyTo, deps);
+      return;
+    }
+    case "stop_evolve": {
+      const had = deps.chatSettings.clearEvolveEvery(action.chatId);
+      const text = had
+        ? "Більше тут не еволюціоную. Що вже надумала, лишається; «еволюція скинь» прибере."
+        : "Я тут і так не еволюціоную.";
+      await ctx.reply(text, { reply_to_message_id: action.replyTo });
+      return;
+    }
+    case "evolve_now": {
+      if (!deps.evolve.enabled) {
+        await ctx.reply("Еволюцію вимкнено глобально (KYTSUNIA_EVOLVE_ENABLED).", {
+          reply_to_message_id: action.replyTo,
+        });
+        return;
+      }
+      if (deps.evolve.state.inProgress.has(action.chatId)) {
+        await ctx.reply("Уже думаю над цим чатом, зачекай.", {
+          reply_to_message_id: action.replyTo,
+        });
+        return;
+      }
+      await ctx.reply("Роздивляюсь, напишу, як закінчу.", {
+        reply_to_message_id: action.replyTo,
+      });
+      runEvolutionStep(ctx, action.chatId, action.replyTo, deps);
+      return;
+    }
+    case "show_evolution": {
+      const every = deps.chatSettings.getEvolveEvery(action.chatId);
+      const latest = deps.evolve.adaptationStore.latest(action.chatId);
+      const { since } = evolutionProgress(deps.evolve, action.chatId);
+      const lines: string[] = [];
+      if (!deps.evolve.enabled)
+        lines.push("Еволюцію вимкнено глобально (KYTSUNIA_EVOLVE_ENABLED).");
+      lines.push(
+        every === null ? "Еволюція тут вимкнена." : `Еволюціоную кожні ${every} повідомлень.`,
+      );
+      if (latest) {
+        const when = `${formatKyivDate(latest.ts)} ${formatKyivTime(latest.ts)}`;
+        const how = latest.trigger === "manual" ? "вручну" : "сама";
+        lines.push(
+          `Версія ${latest.version} від ${when} (${how}, за ${latest.count} повідомлень).`,
+        );
+      } else {
+        lines.push("Шару ще немає.");
+      }
+      if (every !== null && deps.evolve.enabled) {
+        const target = latest ? every : EVOLVE_MIN_MESSAGES;
+        lines.push(`До наступного кроку: ${Math.max(0, target - since)} повідомлень.`);
+      }
+      if (latest) lines.push("", latest.text);
+      await replyInChunks(ctx, lines.join("\n"), action.replyTo);
+      return;
+    }
+    case "list_evolution": {
+      const versions = deps.evolve.adaptationStore.list(action.chatId);
+      if (versions.length === 0) {
+        await ctx.reply("Версій ще немає.", { reply_to_message_id: action.replyTo });
+        return;
+      }
+      const lines = versions.map((v) => {
+        const when = `${formatKyivDate(v.ts)} ${formatKyivTime(v.ts)}`;
+        const how = v.trigger === "manual" ? "вручну" : "сама";
+        return `v${v.version} · ${when} · ${how} · ${v.count} повідомлень · ${v.note}`;
+      });
+      await replyInChunks(ctx, lines.join("\n"), action.replyTo);
+      return;
+    }
+    case "rollback_evolution": {
+      const r = deps.evolve.adaptationStore.dropLatest(action.chatId);
+      const text = !r
+        ? "Відкочувати нема куди."
+        : r.current === null
+          ? `Відкотила версію ${r.dropped}; шару більше немає.`
+          : `Відкотила версію ${r.dropped}, тепер діє версія ${r.current}.`;
+      await ctx.reply(text, { reply_to_message_id: action.replyTo });
+      return;
+    }
+    case "reset_evolution": {
+      const dropped = deps.evolve.adaptationStore.dropAll(action.chatId);
+      const had = deps.chatSettings.clearEvolveEvery(action.chatId);
+      const text =
+        dropped > 0 || had
+          ? "Забула все, що надумала про цей чат, і більше тут не еволюціоную."
+          : "Тут і так нічого не надумано.";
+      await ctx.reply(text, { reply_to_message_id: action.replyTo });
+      return;
+    }
   }
 }

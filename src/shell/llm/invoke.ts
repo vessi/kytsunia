@@ -1,6 +1,7 @@
 import type { Context } from "grammy";
 import { splitForTelegram } from "../chunks.js";
 import type { Logger } from "../logger.js";
+import type { AdaptationStore } from "../storage/chat-adaptations.js";
 import type { ChatSettingsStore } from "../storage/chat-settings.js";
 import type { Db } from "../storage/db.js";
 import type { InstructionStore } from "../storage/instructions.js";
@@ -41,6 +42,8 @@ export type InvokeLlmDeps = {
   regularsStore: RegularsStore;
   // Спеціальні інструкції адміна для чату, дописуються до персони.
   instructionStore: InstructionStore;
+  // Шар адаптації чату («Кицюня, еволюціонуй»), якщо є.
+  adaptationStore?: Pick<AdaptationStore, "latest">;
   // Ігноровані: їхні фото в базу не пишуться, але ціль відповіді приходить
   // прямо з Telegram — її фото теж не показуємо моделі. Текст лишається.
   isIgnored: (userId: number, chatId: number) => boolean;
@@ -442,6 +445,7 @@ export async function invokeLlmReply(
       ? `${base}\n\n${factcheck ? deps.factcheckPrompt : deps.searchPrompt}`
       : base;
     const instructions = deps.instructionStore.list(chatId).map((i) => i.text);
+    const adaptation = deps.adaptationStore?.latest(chatId) ?? null;
     const { system, userMessage } = buildLlmRequest(
       {
         senderName: displayWithHandle(userName, ctx.from?.username),
@@ -453,7 +457,13 @@ export async function invokeLlmReply(
       profiles,
       thread,
       deps.now(),
-      { instructions, cacheTtl: deps.cacheTtl },
+      {
+        instructions,
+        ...(adaptation
+          ? { adaptation: { text: adaptation.text, version: adaptation.version } }
+          : {}),
+        cacheTtl: deps.cacheTtl,
+      },
     );
 
     try {

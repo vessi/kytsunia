@@ -99,6 +99,15 @@ export type Action =
   | { kind: "reset_digest_max"; replyTo: number; chatId: number }
   // «Розкажи про учасників»: короткий портрет кожного постійного з профілів у базі.
   | { kind: "invoke_roster"; replyTo: number }
+  // Самоеволюція промпту під чат (admin only). every відсутній — крок за
+  // замовчуванням з конфіга; shell клампить до стелі.
+  | { kind: "set_evolve"; replyTo: number; chatId: number; every?: number }
+  | { kind: "stop_evolve"; replyTo: number; chatId: number }
+  | { kind: "evolve_now"; replyTo: number; chatId: number }
+  | { kind: "show_evolution"; replyTo: number; chatId: number }
+  | { kind: "list_evolution"; replyTo: number; chatId: number }
+  | { kind: "rollback_evolution"; replyTo: number; chatId: number }
+  | { kind: "reset_evolution"; replyTo: number; chatId: number }
   // Чорний список: userId з повідомлення, на яке відповіли. Адмін бота ігнорує
   // глобально, адмін чату з правом обмежувати — лише у своєму чаті.
   | {

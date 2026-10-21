@@ -81,6 +81,19 @@ describe("chatSettingsStore", () => {
     expect(store.getModel(1)).toBeNull();
   });
 
+  it("stores the evolution step independently of the rest", () => {
+    expect(store.getEvolveEvery(1)).toBeNull();
+    store.setEvolveEvery(1, 200, 7);
+    expect(store.getEvolveEvery(1)).toBe(200);
+    expect(store.getModel(1)).toBeNull();
+    store.setModel(1, "claude-opus-5");
+    expect(store.getEvolveEvery(1)).toBe(200);
+    expect(store.clearEvolveEvery(1)).toBe(true);
+    expect(store.clearEvolveEvery(1)).toBe(false);
+    expect(store.getEvolveEvery(1)).toBeNull();
+    expect(store.getModel(1)).toBe("claude-opus-5");
+  });
+
   it("clears and reports whether there was an override", () => {
     store.setModel(1, "claude-opus-5");
     expect(store.clearModel(1)).toBe(true);

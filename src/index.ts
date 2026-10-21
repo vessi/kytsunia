@@ -12,6 +12,12 @@ import { makeLlmClient } from "./shell/llm/anthropic.js";
 import { invokeChime, makeChimeScheduler } from "./shell/llm/chime.js";
 import { makePhotoDescriber } from "./shell/llm/describe-photo.js";
 import type { InvokeDigestDeps } from "./shell/llm/digest.js";
+import {
+  type EvolveDeps,
+  evolutionDue,
+  invokeEvolution,
+  makeEvolveState,
+} from "./shell/llm/evolve.js";
 import type { InvokeLlmDeps } from "./shell/llm/invoke.js";
 import {
   buildPersonaPrompt,
@@ -23,6 +29,7 @@ import type { InvokeRosterDeps } from "./shell/llm/roster.js";
 import { makePhotoFetcher } from "./shell/llm/telegram-photos.js";
 import { createLogger } from "./shell/logger.js";
 import { makeAbuseStore } from "./shell/storage/abuse.js";
+import { makeAdaptationStore } from "./shell/storage/chat-adaptations.js";
 import { makeChatSettingsStore } from "./shell/storage/chat-settings.js";
 import { makeChatsStore, makeMetaStore } from "./shell/storage/chats.js";
 import { openDb } from "./shell/storage/db.js";
@@ -56,6 +63,8 @@ const instructionStore = makeInstructionStore(db);
 const ignoredUsersStore = makeIgnoredUsersStore(db);
 const chatSettings = makeChatSettingsStore(db);
 const digestStore = makeDigestStore(db);
+const adaptationStore = makeAdaptationStore(db);
+const evolveState = makeEvolveState();
 const abuseStore = makeAbuseStore(db);
 const chatsStore = makeChatsStore(db);
 const metaStore = makeMetaStore(db);
@@ -167,6 +176,7 @@ const invokeLlmDeps: InvokeLlmDeps = {
   recentContextSize: 10,
   regularsStore,
   instructionStore,
+  adaptationStore,
   isIgnored: (userId, chatId) =>
     ignoredUsersStore.isIgnored(userId, chatId) ||
     abuseStore.activeBan(userId, Date.now()) !== null,
@@ -238,6 +248,34 @@ const invokeRosterDeps: InvokeRosterDeps = {
   cacheTtl: config.KYTSUNIA_CACHE_TTL,
 };
 
+const evolveDeps: EvolveDeps = {
+  enabled: config.KYTSUNIA_EVOLVE_ENABLED,
+  db,
+  llmClient,
+  llmCallStore,
+  chatSettings,
+  adaptationStore,
+  regularsStore,
+  instructionStore,
+  photoDescriptions: photoDescriptionStore,
+  model: config.KYTSUNIA_EVOLVE_MODEL,
+  replyModel: config.LLM_MODEL,
+  digestModel: config.KYTSUNIA_DIGEST_MODEL,
+  persona: personaFor,
+  cacheTtl: config.KYTSUNIA_CACHE_TTL,
+  defaultEvery: config.KYTSUNIA_EVOLVE_EVERY,
+  maxWindow: config.KYTSUNIA_EVOLVE_MAX_WINDOW,
+  maxChars: config.KYTSUNIA_EVOLVE_MAX_CHARS,
+  maxTokens: config.KYTSUNIA_EVOLVE_MAX_TOKENS,
+  globalDailyCap: config.GLOBAL_DAILY_LLM_CAP,
+  botUserId,
+  botName,
+  appendMessage,
+  state: evolveState,
+  now: () => Date.now(),
+  log,
+};
+
 const announceDeps = {
   llmClient,
   llmCallStore,
@@ -259,6 +297,11 @@ log.info(
     defaultCount: config.KYTSUNIA_DIGEST_DEFAULT_COUNT,
   },
   "digest configured",
+);
+
+log.info(
+  { enabled: config.KYTSUNIA_EVOLVE_ENABLED, model: config.KYTSUNIA_EVOLVE_MODEL },
+  "evolution configured",
 );
 
 log.info(
@@ -306,6 +349,15 @@ bot.on("message", async (ctx) => {
     ignoredUsersStore.isIgnored(input.senderId, input.chatId) ||
     abuseStore.activeBan(input.senderId, Date.now()) !== null;
   appendMessage(silenced ? withoutPhotos(input) : input);
+
+  // Самоеволюція промпту: у чатах, де її увімкнули, після кожних N повідомлень
+  // людей Кицюня у фоні переглядає свій досвід. Рахується до match, щоб
+  // команди теж ішли в рахунок.
+  if (input.senderId !== botUserId && evolutionDue(evolveDeps, input.chatId)) {
+    void invokeEvolution(ctx.api, input.chatId, evolveDeps, { trigger: "auto" }).catch((err) =>
+      log.error({ err: err instanceof Error ? err.message : err }, "evolution failed"),
+    );
+  }
 
   log.debug(
     {
@@ -393,6 +445,8 @@ bot.on("message", async (ctx) => {
         chimeDefaultChance: config.KYTSUNIA_CHIME_DEFAULT_CHANCE,
         chimeMaxChance: config.KYTSUNIA_CHIME_MAX_CHANCE,
         digestMaxCount: config.KYTSUNIA_DIGEST_MAX_COUNT,
+        evolve: evolveDeps,
+        evolveMaxEvery: config.KYTSUNIA_EVOLVE_MAX_EVERY,
       });
     } catch (err) {
       log.error({ err: err instanceof Error ? err.message : err }, "action execution failed");
@@ -416,6 +470,7 @@ bot.on("message", async (ctx) => {
       chatSettings,
       regularsStore,
       instructionStore,
+      adaptationStore,
       model: config.LLM_MODEL,
       digestModel: config.KYTSUNIA_DIGEST_MODEL,
       persona: personaFor,

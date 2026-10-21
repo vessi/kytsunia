@@ -65,6 +65,31 @@ describe("buildLlmRequest", () => {
     );
   });
 
+  it("puts the adaptation layer into the chat block after the profiles", () => {
+    const req = buildLlmRequest(
+      { senderName: "Andriy", text: "привіт" },
+      [],
+      "PERSONA",
+      [{ displayName: "Olha", profile: "PROFILE" }],
+      [],
+      undefined,
+      { instructions: ["Хвали Олю."], adaptation: { text: "Тут я коротка.", version: 3 } },
+    );
+    const chat = req.system[1]?.text ?? "";
+    expect(chat).toContain("версія 3");
+    expect(chat).toContain("Тут я коротка.");
+    expect(chat.indexOf("PROFILE")).toBeLessThan(chat.indexOf("Тут я коротка."));
+    expect(req.system[1]?.cache_control).toBeDefined();
+    expect(joinSystem(req.system)).not.toContain("Контекст останніх");
+  });
+
+  it("adds no adaptation block without a layer", () => {
+    const req = buildLlmRequest({ senderName: "A", text: "x" }, [], "PERSONA", [], [], undefined, {
+      adaptation: { text: "   ", version: 1 },
+    });
+    expect(req.system).toHaveLength(1);
+  });
+
   it("appends recent context after persona", () => {
     const req = buildLlmRequest(
       { senderName: "Andriy", text: "привіт" },
