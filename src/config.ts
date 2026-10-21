@@ -142,7 +142,9 @@ const envSchema = z.object({
   KYTSUNIA_EVOLVE_MODEL: envValue(z.string().default("claude-sonnet-5")),
   // Стеля довжини шару в символах: довший відкидаємо, щоб не роздувати промпт.
   KYTSUNIA_EVOLVE_MAX_CHARS: envValue(z.coerce.number().int().positive().default(2000)),
-  KYTSUNIA_EVOLVE_MAX_TOKENS: envValue(z.coerce.number().int().positive().default(1500)),
+  // Вихідний бюджет кроку. Українська токенізується дорого: 200 слів шару
+  // плюс репліка — це вже понад тисячу токенів, 1500 обрізало відповідь.
+  KYTSUNIA_EVOLVE_MAX_TOKENS: envValue(z.coerce.number().int().positive().default(4000)),
 });
 
 export type Config = z.infer<typeof envSchema>;

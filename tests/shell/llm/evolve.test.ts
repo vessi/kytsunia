@@ -41,6 +41,8 @@ describe("parseEvolution", () => {
     });
     expect(parseEvolution("**ШАР:** а\n**РЕПЛІКА:** б")).toEqual({ text: "а", note: "б" });
     expect(parseEvolution("шар:\nа\nрепліка:\nб")).toEqual({ text: "а", note: "б" });
+    expect(parseEvolution("## ШАР\nа\n\n## РЕПЛІКА\nб")).toEqual({ text: "а", note: "б" });
+    expect(parseEvolution("Ось.\nШАР —\nа\nРЕПЛІКА:\nб")).toEqual({ text: "а", note: "б" });
   });
 
   it("rejects a missing marker or an empty part", () => {
@@ -147,7 +149,7 @@ describe("evolution", () => {
       defaultEvery: 200,
       maxWindow: 400,
       maxChars: 2000,
-      maxTokens: 1500,
+      maxTokens: 4000,
       globalDailyCap: 150,
       botUserId: BOT,
       botName: "Кицюня",
@@ -237,6 +239,31 @@ describe("evolution", () => {
     const r = await invokeEvolution(api, -1, deps, { trigger: "manual" });
     expect(r).toEqual({ kind: "failed", reason: "format" });
     expect(deps.adaptationStore.latest(-1)?.version).toBe(1);
+  });
+
+  it("reports a truncated reply separately and logs the raw text", async () => {
+    seed(-1, 10);
+    const warn = vi.fn();
+    const log = { ...silentLog, warn, child: () => silentLog } as unknown as typeof silentLog;
+    const client: LlmClient = {
+      reply: async () => ({
+        text: "ШАР:\nДовгий шар без кінця",
+        inputTokens: 1,
+        outputTokens: 1,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        stopReason: "max_tokens",
+      }),
+    };
+    const { deps, api } = make([], { llmClient: client, log });
+    expect(await invokeEvolution(api, -1, deps, { trigger: "manual" })).toEqual({
+      kind: "failed",
+      reason: "truncated",
+    });
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ stopReason: "max_tokens", raw: "ШАР:\nДовгий шар без кінця" }),
+      expect.stringContaining("truncated"),
+    );
   });
 
   it("retries once on an OPSEC hit and drops the step if it persists", async () => {

@@ -103,7 +103,9 @@ export function describeEvolveResult(r: EvolveResult): string {
     case "failed":
       switch (r.reason) {
         case "format":
-          return "Модель не дотримала формату, шар не змінила.";
+          return "Модель не дотримала формату, шар не змінила. Сира відповідь у логах.";
+        case "truncated":
+          return "Відповідь не влізла в бюджет токенів (KYTSUNIA_EVOLVE_MAX_TOKENS), шар не змінила.";
         case "opsec":
           return "Модель написала щось із забороненого, шар не змінила.";
         case "too_long":

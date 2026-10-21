@@ -97,12 +97,23 @@ export type EvolveOptions = {
 export type EvolveResult =
   | { kind: "done"; version: number; note: string; text: string; count: number; costUsd: number }
   | { kind: "skipped"; reason: "disabled" | "in_progress" | "too_few" | "global_cap" }
-  | { kind: "failed"; reason: "format" | "opsec" | "too_long" | "error"; message?: string };
+  | {
+      kind: "failed";
+      reason: "format" | "truncated" | "opsec" | "too_long" | "error";
+      message?: string;
+    };
 
-/** Розбирає відповідь моделі на шар і репліку. null — формат не дотримано. */
+/**
+ * Розбирає відповідь моделі на шар і репліку. null — формат не дотримано.
+ * Маркери терпимо до оформлення: «**ШАР:**», «## Шар», «ШАР —», без двокрапки,
+ * будь-який регістр; важливо лише, щоб кожен стояв на початку рядка.
+ */
 export function parseEvolution(raw: string): { text: string; note: string } | null {
-  const cleaned = raw.replace(/\*\*/g, "");
-  const m = /ШАР:\s*([\s\S]*?)\n\s*РЕПЛІКА:\s*([\s\S]*)$/iu.exec(cleaned);
+  const cleaned = raw.replace(/[*_`#]+/g, "");
+  const m =
+    /(?:^|\n)[ \t]*ШАР[ \t]*[:\-–—]?[ \t]*\n?([\s\S]*?)\n[ \t]*РЕПЛІКА[ \t]*[:\-–—]?[ \t]*\n?([\s\S]*)$/iu.exec(
+      cleaned,
+    );
   if (!m) return null;
   const text = (m[1] ?? "").trim();
   const note = (m[2] ?? "").trim();
@@ -283,23 +294,33 @@ async function step(
       cacheWriteTokens: reply.cacheWriteTokens,
       costUsd: cost,
     });
-    return reply.text;
+    return reply;
+  };
+
+  // Зрив формату: сиру відповідь у лог, бо інакше не зрозуміти, що сталось.
+  // Обрізана відповідь (max_tokens) — окрема причина: лікується бюджетом, не промптом.
+  const parseOrFail = (reply: { text: string; stopReason?: string | null }) => {
+    const parsed = parseEvolution(reply.text);
+    if (parsed) return parsed;
+    defer();
+    const truncated = reply.stopReason === "max_tokens";
+    deps.log.warn(
+      { chatId, stopReason: reply.stopReason ?? null, raw: reply.text.slice(0, 2000) },
+      truncated ? "evolution: reply truncated by max_tokens" : "evolution: model broke the format",
+    );
+    return {
+      kind: "failed" as const,
+      reason: truncated ? ("truncated" as const) : ("format" as const),
+    };
   };
 
   try {
-    let parsed = parseEvolution(await generate(userMessage));
-    if (!parsed) {
-      defer();
-      deps.log.warn({ chatId }, "evolution: model broke the format");
-      return { kind: "failed", reason: "format" };
-    }
+    let parsed = parseOrFail(await generate(userMessage));
+    if ("kind" in parsed) return parsed;
     if (OPSEC_PATTERN.test(parsed.text) || OPSEC_PATTERN.test(parsed.note)) {
       deps.log.warn({ chatId }, "evolution hit OPSEC filter, rewriting");
-      parsed = parseEvolution(await generate(userMessage + OPSEC_REWRITE_NOTE));
-      if (!parsed) {
-        defer();
-        return { kind: "failed", reason: "format" };
-      }
+      parsed = parseOrFail(await generate(userMessage + OPSEC_REWRITE_NOTE));
+      if ("kind" in parsed) return parsed;
       if (OPSEC_PATTERN.test(parsed.text) || OPSEC_PATTERN.test(parsed.note)) {
         defer();
         deps.log.warn({ chatId }, "evolution dropped by OPSEC filter");
