@@ -156,6 +156,44 @@ describe("fixedRules: ack_save", () => {
   });
 });
 
+describe("fixedRules: leave_chat", () => {
+  const byId = findRule("leave_chat_by_id");
+  const here = findRule("leave_here");
+  const admin = buildState({ policy: { adminUserId: 100 } });
+
+  it("leaves a chat by id from anywhere (admin only)", () => {
+    const input = buildInput({ text: "Кицюня, покинь -100123", senderId: 100, chatId: 100 });
+    const m = byId.pattern.exec(input.text);
+    expect(m).not.toBeNull();
+    if (m) {
+      expect(byId.produce(input, m, admin)).toEqual([
+        { kind: "leave_chat", chatId: -100123, replyTo: 100, replyChatId: 100 },
+      ]);
+      expect(byId.produce({ ...input, senderId: 999 }, m, admin)).toEqual([]);
+    }
+  });
+
+  it("leaves the current chat (admin only)", () => {
+    for (const text of ["Кицюня, покинь чат", "Кицюня, покинь цей чат!"]) {
+      const input = buildInput({ text, senderId: 100, chatId: -5 });
+      const m = here.pattern.exec(input.text);
+      expect(m, text).not.toBeNull();
+      if (m) {
+        expect(here.produce(input, m, admin)).toEqual([
+          { kind: "leave_chat", chatId: -5, replyTo: 100, replyChatId: -5 },
+        ]);
+        expect(here.produce({ ...input, senderId: 999 }, m, admin)).toEqual([]);
+      }
+    }
+  });
+
+  it("does not confuse the two forms", () => {
+    expect(here.pattern.test("Кицюня, покинь -100123")).toBe(false);
+    expect(byId.pattern.test("Кицюня, покинь чат")).toBe(false);
+    expect(here.pattern.test("Кицюня, покинь чатик")).toBe(false);
+  });
+});
+
 describe("fixedRules: say_in_chat", () => {
   const rule = findRule("say_in_chat");
 

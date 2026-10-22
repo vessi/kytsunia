@@ -256,6 +256,29 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
       await ctx.api.sendMessage(action.chatId, action.text);
       return;
 
+    case "leave_chat": {
+      if (action.chatId > 0) {
+        await ctx.reply("З особистих не виходять.", { reply_to_message_id: action.replyTo });
+        return;
+      }
+      const here = action.chatId === action.replyChatId;
+      try {
+        if (here) await ctx.api.sendMessage(action.chatId, "Добре, пішла.");
+        await ctx.api.leaveChat(action.chatId);
+        deps.announce.chats.left(action.chatId);
+        if (!here) {
+          await ctx.reply(`Вийшла з ${action.chatId}.`, { reply_to_message_id: action.replyTo });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        deps.announce.log.warn({ chatId: action.chatId, err: message }, "leave chat failed");
+        await ctx.reply(`Не вийшло покинути ${action.chatId}: ${message}`, {
+          reply_to_message_id: action.replyTo,
+        });
+      }
+      return;
+    }
+
     case "discipline_with_random_insult": {
       if (deps.insults.length === 0) return;
       const idx = Math.floor(deps.rng() * deps.insults.length);

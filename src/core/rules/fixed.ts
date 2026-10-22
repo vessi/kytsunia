@@ -79,6 +79,31 @@ export const fixedRules: FixedRule[] = [
     },
   },
   {
+    name: "leave_chat_by_id",
+    pattern: /(К|к)ицюн(я|ю), покинь (-\d+)[\s!?.]*$/,
+    produce: (input, match, state) => {
+      if (state.policy.adminUserId !== input.senderId) return [];
+      const chatId = Number.parseInt(match[3] ?? "", 10);
+      if (Number.isNaN(chatId)) return [];
+      return [{ kind: "leave_chat", chatId, replyTo: input.messageId, replyChatId: input.chatId }];
+    },
+  },
+  {
+    name: "leave_here",
+    pattern: /(К|к)ицюн(я|ю), покинь (?:цей )?чат[\s!?.]*$/,
+    produce: (input, _match, state) => {
+      if (state.policy.adminUserId !== input.senderId) return [];
+      return [
+        {
+          kind: "leave_chat",
+          chatId: input.chatId,
+          replyTo: input.messageId,
+          replyChatId: input.chatId,
+        },
+      ];
+    },
+  },
+  {
     name: "list_all",
     pattern: /(К|к)ицюн(я|ю), список!/,
     produce: (input, _match, state) => {

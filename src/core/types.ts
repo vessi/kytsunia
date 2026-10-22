@@ -44,6 +44,9 @@ export type Action =
   | { kind: "send_sticker"; chatId: number; fileId: string; replyTo?: number }
   | { kind: "send_photo_url"; chatId: number; url: string; filename: string }
   | { kind: "send_message_to_chat"; chatId: number; text: string }
+  // Вийти з чату chatId. replyChatId — звідки прийшла команда: якщо це той самий
+  // чат, прощаємось у ньому; якщо інший (особисті з адміном) — звітуємо туди.
+  | { kind: "leave_chat"; chatId: number; replyTo: number; replyChatId: number }
   | { kind: "register_dynamic_rule"; spec: DynamicRuleSpec }
   | { kind: "forget_dynamic_rule"; pattern: string }
   | { kind: "discipline_with_random_insult"; replyTo: number }
