@@ -27,7 +27,7 @@ function buildState(overrides: Partial<State["policy"]> = {}): State {
 describe("matchLlmFallback: addressing vs mention", () => {
   const direct = (text: string) => matchLlmFallback(buildInput({ text }), buildState());
 
-  it("name at the start, at the end or in vocative is a direct address", () => {
+  it("name at the start, at the end or in comma-separated vocative is a direct address", () => {
     for (const text of [
       "Кицюня, як справи?",
       "кицюня що думаєш",
@@ -40,7 +40,12 @@ describe("matchLlmFallback: addressing vs mention", () => {
   });
 
   it("name in the middle of a phrase is a mention", () => {
-    for (const text of ["а Кицюня сьогодні тупить", "знову кицюня щось вигадала"]) {
+    for (const text of [
+      "а Кицюня сьогодні тупить",
+      "знову кицюня щось вигадала",
+      "я кицюню люблю, але тупить",
+      "та ну Кицюню ти серйозно",
+    ]) {
       expect(direct(text), text).toEqual([{ kind: "invoke_llm_reply", replyTo: 1, mention: true }]);
     }
   });
