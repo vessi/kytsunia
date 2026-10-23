@@ -600,6 +600,21 @@ export const fixedRules: FixedRule[] = [
     },
   },
   {
+    // «Кицюня, реакція 30» / «реакція 30%» — шанс відповісти на згадку імені
+    // посеред фрази; «Кицюня, реакція» — показати. Admin only, на поточний чат.
+    name: "mention_chance",
+    pattern: /(К|к)ицюн(я|ю), реакці[яю](?:[\s,:]+(\d+(?:[.,]\d+)?)\s*%?)?[\s!?.]*$/,
+    produce: (input, match, state) => {
+      if (state.policy.adminUserId !== input.senderId) return [];
+      const base = { replyTo: input.messageId, chatId: input.chatId };
+      const raw = match[3]?.replace(",", ".");
+      if (raw === undefined) return [{ kind: "show_mention_chance", ...base }];
+      const percent = Number.parseFloat(raw);
+      if (Number.isNaN(percent)) return [];
+      return [{ kind: "set_mention_chance", ...base, chance: Math.min(percent, 100) / 100 }];
+    },
+  },
+  {
     // «Кицюня, влазь» (дефолтний шанс), «Кицюня, влазь 5%», «Кицюня, не
     // влазь», «Кицюня, влазиш?». Admin only, на поточний чат. Без відсотка
     // chance = -1: shell підставить дефолт із конфіга.

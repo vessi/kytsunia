@@ -81,6 +81,16 @@ describe("chatSettingsStore", () => {
     expect(store.getModel(1)).toBeNull();
   });
 
+  it("stores the mention chance, null by default", () => {
+    expect(store.getMentionChance(1)).toBeNull();
+    store.setMentionChance(1, 0.3, 7);
+    expect(store.getMentionChance(1)).toBe(0.3);
+    expect(store.getChimeChance(1)).toBe(0);
+    expect(store.clearMentionChance(1)).toBe(true);
+    expect(store.clearMentionChance(1)).toBe(false);
+    expect(store.getMentionChance(1)).toBeNull();
+  });
+
   it("stores the evolution step independently of the rest", () => {
     expect(store.getEvolveEvery(1)).toBeNull();
     store.setEvolveEvery(1, 200, 7);

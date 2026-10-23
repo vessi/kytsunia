@@ -156,6 +156,44 @@ describe("fixedRules: ack_save", () => {
   });
 });
 
+describe("fixedRules: mention_chance", () => {
+  const rule = findRule("mention_chance");
+  const admin = buildState({ policy: { adminUserId: 100 } });
+  const run = (text: string, senderId = 100) => {
+    const input = buildInput({ text, senderId, chatId: -5 });
+    const m = rule.pattern.exec(text);
+    return m ? rule.produce(input, m, admin) : null;
+  };
+
+  it("sets the chance from a percentage", () => {
+    const base = { replyTo: 100, chatId: -5 };
+    expect(run("Кицюня, реакція 30")).toEqual([
+      { kind: "set_mention_chance", ...base, chance: 0.3 },
+    ]);
+    expect(run("Кицюня, реакція 2,5%")).toEqual([
+      { kind: "set_mention_chance", ...base, chance: 0.025 },
+    ]);
+    expect(run("Кицюня, реакція 0")).toEqual([{ kind: "set_mention_chance", ...base, chance: 0 }]);
+    expect(run("Кицюня, реакція 150")).toEqual([
+      { kind: "set_mention_chance", ...base, chance: 1 },
+    ]);
+  });
+
+  it("shows the chance without a number", () => {
+    expect(run("Кицюня, реакція")).toEqual([
+      { kind: "show_mention_chance", replyTo: 100, chatId: -5 },
+    ]);
+    expect(run("Кицюня, реакція?")).toEqual([
+      { kind: "show_mention_chance", replyTo: 100, chatId: -5 },
+    ]);
+  });
+
+  it("ignores non-admins and unrelated phrases", () => {
+    expect(run("Кицюня, реакція 30", 999)).toEqual([]);
+    expect(run("Кицюня, реакція на це дивна")).toBeNull();
+  });
+});
+
 describe("fixedRules: leave_chat", () => {
   const byId = findRule("leave_chat_by_id");
   const here = findRule("leave_here");

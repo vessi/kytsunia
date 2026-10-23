@@ -24,6 +24,44 @@ function buildState(overrides: Partial<State["policy"]> = {}): State {
   };
 }
 
+describe("matchLlmFallback: addressing vs mention", () => {
+  const direct = (text: string) => matchLlmFallback(buildInput({ text }), buildState());
+
+  it("name at the start, at the end or in vocative is a direct address", () => {
+    for (const text of [
+      "Кицюня, як справи?",
+      "кицюня що думаєш",
+      "дякую, Кицюня!",
+      "та ну, Кицюню, ти серйозно",
+      "...Кицюня",
+    ]) {
+      expect(direct(text), text).toEqual([{ kind: "invoke_llm_reply", replyTo: 1 }]);
+    }
+  });
+
+  it("name in the middle of a phrase is a mention", () => {
+    for (const text of ["а Кицюня сьогодні тупить", "знову кицюня щось вигадала"]) {
+      expect(direct(text), text).toEqual([{ kind: "invoke_llm_reply", replyTo: 1, mention: true }]);
+    }
+  });
+
+  it("reply to the bot or @mention is a direct address even with the name mid-phrase", () => {
+    const state = buildState({ botUserId: 9, botUsername: "kytsunia_bot" });
+    expect(
+      matchLlmFallback(
+        buildInput({
+          text: "а Кицюня тупить",
+          replyTo: { messageId: 5, authorId: 9, authorName: "K", text: "x" },
+        }),
+        state,
+      ),
+    ).toEqual([{ kind: "invoke_llm_reply", replyTo: 1 }]);
+    expect(matchLlmFallback(buildInput({ text: "@kytsunia_bot Кицюня тупить" }), state)).toEqual([
+      { kind: "invoke_llm_reply", replyTo: 1 },
+    ]);
+  });
+});
+
 describe("matchLlmFallback", () => {
   it("returns null for messages without addressing or reply", () => {
     expect(matchLlmFallback(buildInput({ text: "просто текст" }), buildState())).toBeNull();

@@ -54,7 +54,9 @@ export type Action =
   | { kind: "opt_out_profile"; userId: number; replyTo: number }
   | { kind: "opt_in_profile"; userId: number; replyTo: number }
   | { kind: "report_opt_out_status"; userId: number; replyTo: number }
-  | { kind: "invoke_llm_reply"; replyTo: number }
+  // mention: імʼя згадали посеред фрази, а не звернулись. Shell відповідає на
+  // таке з шансом mention_chance чату (за замовчуванням завжди).
+  | { kind: "invoke_llm_reply"; replyTo: number; mention?: boolean }
   // count відсутній — беремо дефолт із конфіга. Клампимо до максимуму вже в
   // shell, щоб core лишався без знання про env.
   | { kind: "invoke_digest"; replyTo: number; count?: number }
@@ -74,6 +76,9 @@ export type Action =
   // chance — 0..1; shell клампить до стелі з конфіга.
   | { kind: "set_chime_in"; replyTo: number; chatId: number; chance: number }
   | { kind: "show_chime_in"; replyTo: number; chatId: number }
+  // Шанс відповісти на згадку імені посеред фрази, 0..1.
+  | { kind: "set_mention_chance"; replyTo: number; chatId: number; chance: number }
+  | { kind: "show_mention_chance"; replyTo: number; chatId: number }
   // Адмінський опис усіх групових чатів, де є бот: по одному виклику моделі на чат.
   | { kind: "describe_chats"; replyTo: number }
   // Адмінський звіт про витрати на модель за останні days днів (включно з сьогодні).

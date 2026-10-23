@@ -577,6 +577,28 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
       await ctx.reply(text, { reply_to_message_id: action.replyTo });
       return;
     }
+    case "set_mention_chance": {
+      deps.chatSettings.setMentionChance(action.chatId, action.chance, ctx.from?.id ?? null);
+      const text =
+        action.chance <= 0
+          ? "Гаразд, на згадки посеред фрази не відповідаю. На пряме звернення — як завжди."
+          : action.chance >= 1
+            ? "Відповідаю на кожну згадку імені, як за замовчуванням."
+            : `Добре, на згадку імені посеред фрази відповідаю з шансом ${pct(action.chance)}. На пряме звернення — завжди.`;
+      await ctx.reply(text, { reply_to_message_id: action.replyTo });
+      return;
+    }
+    case "show_mention_chance": {
+      const chance = deps.chatSettings.getMentionChance(action.chatId);
+      const text =
+        chance === null || chance >= 1
+          ? "На згадку імені відповідаю завжди."
+          : chance <= 0
+            ? "На згадки посеред фрази не відповідаю, лише на звернення."
+            : `На згадку імені посеред фрази відповідаю з шансом ${pct(chance)}.`;
+      await ctx.reply(text, { reply_to_message_id: action.replyTo });
+      return;
+    }
     case "show_chime_in": {
       const chance = deps.chatSettings.getChimeChance(action.chatId);
       await ctx.reply(
@@ -706,9 +728,18 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
       await ctx.reply(text, { reply_to_message_id: action.replyTo });
       return;
     }
-    case "invoke_llm_reply":
+    case "invoke_llm_reply": {
+      if (action.mention) {
+        const chatId = ctx.chat?.id ?? 0;
+        const chance = deps.chatSettings.getMentionChance(chatId) ?? 1;
+        if (chance < 1 && deps.rng() >= chance) {
+          deps.announce.log.debug({ chatId, chance }, "mention skipped by chance");
+          return;
+        }
+      }
       await invokeLlmReply(ctx, action.replyTo, deps.invokeLlmDeps);
       return;
+    }
 
     case "invoke_web_search":
       await invokeLlmReply(ctx, action.replyTo, deps.invokeLlmDeps, {

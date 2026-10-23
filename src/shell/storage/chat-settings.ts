@@ -19,6 +19,10 @@ export type ChatSettingsStore = {
   getDigestModel: (chatId: number) => string | null;
   // Шанс влізти в розмову на кожне повідомлення, 0..1. 0 — мовчить (дефолт).
   getChimeChance: (chatId: number) => number;
+  // Шанс відповісти на згадку імені посеред фрази; null — за замовчуванням (завжди).
+  getMentionChance: (chatId: number) => number | null;
+  setMentionChance: (chatId: number, chance: number, updatedByUserId?: number | null) => void;
+  clearMentionChance: (chatId: number) => boolean;
   setChimeChance: (chatId: number, chance: number, updatedByUserId?: number | null) => void;
   setDigestModel: (chatId: number, model: string, updatedByUserId?: number | null) => void;
   clearDigestModel: (chatId: number) => boolean;
@@ -31,7 +35,7 @@ export type ChatSettingsStore = {
 
 export function makeChatSettingsStore(db: Db): ChatSettingsStore {
   const getStmt = db.prepare(
-    "SELECT model, persona, digest_max_count, digest_model, chime_chance, evolve_every FROM chat_settings WHERE chat_id = ?",
+    "SELECT model, persona, digest_max_count, digest_model, chime_chance, evolve_every, mention_chance FROM chat_settings WHERE chat_id = ?",
   );
   type Column =
     | "model"
@@ -39,6 +43,7 @@ export function makeChatSettingsStore(db: Db): ChatSettingsStore {
     | "digest_max_count"
     | "digest_model"
     | "chime_chance"
+    | "mention_chance"
     | "evolve_every";
   const upsert = (column: Column) =>
     db.prepare(
@@ -64,6 +69,8 @@ export function makeChatSettingsStore(db: Db): ChatSettingsStore {
   const clearDigestModelStmt = clear("digest_model");
   const setChimeStmt = upsert("chime_chance");
   const setEvolveStmt = upsert("evolve_every");
+  const setMentionStmt = upsert("mention_chance");
+  const clearMentionStmt = clear("mention_chance");
   const clearEvolveStmt = clear("evolve_every");
 
   const get = (chatId: number) =>
@@ -75,6 +82,7 @@ export function makeChatSettingsStore(db: Db): ChatSettingsStore {
           digest_model: string | null;
           chime_chance: number | null;
           evolve_every: number | null;
+          mention_chance: number | null;
         }
       | undefined;
 
@@ -102,6 +110,12 @@ export function makeChatSettingsStore(db: Db): ChatSettingsStore {
     setChimeChance: (chatId, chance, updatedByUserId = null) => {
       setChimeStmt.run(chatId, chance, Date.now(), updatedByUserId);
     },
+    getMentionChance: (chatId) => get(chatId)?.mention_chance ?? null,
+    setMentionChance: (chatId, chance, updatedByUserId = null) => {
+      setMentionStmt.run(chatId, chance, Date.now(), updatedByUserId);
+    },
+    clearMentionChance: (chatId) => clearMentionStmt.run(Date.now(), chatId).changes > 0,
+
     setDigestModel: (chatId, model, updatedByUserId = null) => {
       setDigestModelStmt.run(chatId, model, Date.now(), updatedByUserId);
     },

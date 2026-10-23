@@ -1,6 +1,10 @@
 import type { Action, MessageInput, State } from "../types.js";
 
-const ADDRESSED = /(К|к)ицюн[яюіе]/;
+const NAMED = /(К|к)ицюн[яюіе]/;
+// Звернення: імʼя на початку («Кицюня, …»), в кінці («…, Кицюня!») або кличний
+// відмінок будь-де. Імʼя посеред фрази («Кицюня знову тупить») — лише згадка.
+// Без прапорця u клас \W вважав би кирилицю не-літерами, тому явні \p{L}\p{N}.
+const ADDRESSED = /^[^\p{L}\p{N}]*(К|к)ицюн[яюіе]|(К|к)ицюн[яюіе][^\p{L}\p{N}]*$|(К|к)ицюню/u;
 
 // Telegram-username: латиниця/цифри/підкреслення. Перед `@` допускаємо тільки
 // початок рядка або не-словесний символ — щоб не ловити email-подібні рядки
@@ -15,7 +19,8 @@ export function matchLlmFallback(input: MessageInput, state: State): Action[] | 
   // user.id співрозмовника. Там звертатися до Кицюні по імені не треба.
   const isPrivate = input.chatId === input.senderId;
 
-  const isAddressed = ADDRESSED.test(input.text);
+  const isNamed = NAMED.test(input.text);
+  const isAddressed = isNamed && ADDRESSED.test(input.text);
 
   const isMention =
     state.policy.botUsername !== undefined && isMentioned(input.text, state.policy.botUsername);
@@ -23,6 +28,9 @@ export function matchLlmFallback(input: MessageInput, state: State): Action[] | 
   const isReplyToBot =
     state.policy.botUserId !== undefined && input.replyTo?.authorId === state.policy.botUserId;
 
-  if (!isPrivate && !isAddressed && !isMention && !isReplyToBot) return null;
-  return [{ kind: "invoke_llm_reply", replyTo: input.messageId }];
+  if (isPrivate || isAddressed || isMention || isReplyToBot) {
+    return [{ kind: "invoke_llm_reply", replyTo: input.messageId }];
+  }
+  if (isNamed) return [{ kind: "invoke_llm_reply", replyTo: input.messageId, mention: true }];
+  return null;
 }
