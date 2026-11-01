@@ -21,6 +21,7 @@ import type { PhotoDescriber } from "./describe-photo.js";
 import { displayWithHandle } from "./names.js";
 import { calculateCost } from "./pricing.js";
 import { collectChatProfiles } from "./profiles.js";
+import { CHAT_SEARCH_TOOL, chatSearchTool, makeChatSearchHandler } from "./recall.js";
 import type { FetchedPhoto, PhotoFetcher } from "./telegram-photos.js";
 import { collectThread, replyTargetFromMessage } from "./thread.js";
 
@@ -82,6 +83,12 @@ export type InvokeLlmDeps = {
   searchWeight: number;
   searchPrompt: string;
   factcheckPrompt: string;
+  // Пошук по історії чату «Кицюня, пригадай»: клієнтський інструмент chat_search.
+  recallEnabled: boolean;
+  // Стеля раундів пошуку за одну відповідь: кожен — ще один виклик моделі.
+  recallMaxUses: number;
+  recallWeight: number;
+  recallPrompt: string;
 };
 
 export type SearchMode = "search" | "factcheck";
@@ -90,6 +97,9 @@ export type InvokeLlmOptions = {
   // query порожній, коли шукати треба за повідомленням чи фото, на яке відповіли.
   // mode "factcheck" — той самий пошук, але з промптом Касандри.
   search?: { query: string; mode?: SearchMode };
+  // Пригадати з історії чату. query порожній, коли пригадувати треба за
+  // повідомленням, на яке відповіли.
+  recall?: { query: string };
 };
 
 const RATE_LIMIT_REPLIES = [
@@ -258,17 +268,25 @@ export async function invokeLlmReply(
   const model = deps.chatSettings.getModel(chatId) ?? deps.model;
   const digestModel = deps.chatSettings.getDigestModel(chatId) ?? deps.digestModel;
   const search = options.search;
+  const recall = options.recall;
   const factcheck = search?.mode === "factcheck";
   // При пошуку у відповідь на повідомлення сам тригер — просто «Кицюня, пошукай»,
   // а що шукати, лежить у query. Тому текст для моделі складаємо явно.
-  const text = search?.query
-    ? `Кицюня, ${factcheck ? "фактчек" : "пошукай"}: ${search.query}`
-    : (ctx.message?.text ?? ctx.message?.caption ?? "");
+  const command = search ? (factcheck ? "фактчек" : "пошукай") : recall ? "пригадай" : null;
+  const query = search?.query || recall?.query || "";
+  const text =
+    command && query
+      ? `Кицюня, ${command}: ${query}`
+      : (ctx.message?.text ?? ctx.message?.caption ?? "");
   // Відповідь з пошуком дорожча за звичайну, тож і в лімітах важить більше.
-  const weight = search ? deps.searchWeight : 1;
+  const weight = search ? deps.searchWeight : recall ? deps.recallWeight : 1;
 
   if (search && !deps.searchEnabled) {
     await ctx.reply("Пошук зараз вимкнений.", { reply_to_message_id: replyTo });
+    return;
+  }
+  if (recall && !deps.recallEnabled) {
+    await ctx.reply("Пригадувати зараз не можу.", { reply_to_message_id: replyTo });
     return;
   }
 
@@ -322,9 +340,10 @@ export async function invokeLlmReply(
     // Слоти ще є, але на пошук не вистачає — кажемо прямо: «замучив» після
     // пари повідомлень звучало б дивно.
     if (userStatus.allowed) {
-      await ctx.reply(`Пошук коштує ${weight} звичайних відповідей, а в тебе стільки нема.`, {
-        reply_to_message_id: replyTo,
-      });
+      await ctx.reply(
+        `${recall ? "Пригадування" : "Пошук"} коштує ${weight} звичайних відповідей, а в тебе стільки нема.`,
+        { reply_to_message_id: replyTo },
+      );
       return;
     }
     const idx = Math.floor(deps.rng() * RATE_LIMIT_REPLIES.length);
@@ -443,7 +462,9 @@ export async function invokeLlmReply(
     const base = deps.persona(model, digestModel, deps.chatSettings.getPersona(chatId));
     const persona = search
       ? `${base}\n\n${factcheck ? deps.factcheckPrompt : deps.searchPrompt}`
-      : base;
+      : recall
+        ? `${base}\n\n${deps.recallPrompt}`
+        : base;
     const instructions = deps.instructionStore.list(chatId).map((i) => i.text);
     const adaptation = deps.adaptationStore?.latest(chatId) ?? null;
     const { system, userMessage } = buildLlmRequest(
@@ -475,7 +496,25 @@ export async function invokeLlmReply(
             deps.replyMaxTokens + SEARCH_EXTRA_TOKENS,
             { tools: [webSearchTool(deps.searchMaxUses)] },
           )
-        : await deps.llmClient.reply(system, userMessage, model, deps.replyMaxTokens);
+        : recall
+          ? await deps.llmClient.reply(
+              system,
+              userMessage,
+              model,
+              deps.replyMaxTokens + SEARCH_EXTRA_TOKENS,
+              {
+                tools: [chatSearchTool()],
+                toolHandlers: {
+                  [CHAT_SEARCH_TOOL]: makeChatSearchHandler({
+                    db: deps.db,
+                    chatId,
+                    exclude: (senderId) => deps.isIgnored(senderId, chatId),
+                  }),
+                },
+                maxToolRounds: deps.recallMaxUses,
+              },
+            )
+          : await deps.llmClient.reply(system, userMessage, model, deps.replyMaxTokens);
       const cost = calculateCost(model, {
         inputTokens: reply.inputTokens,
         outputTokens: reply.outputTokens,
@@ -503,6 +542,7 @@ export async function invokeLlmReply(
           cost,
           photosSent: currentPhotos.length,
           searches: reply.webSearchRequests ?? 0,
+          toolCalls: reply.toolCalls ?? 0,
         },
         "llm reply ok",
       );
@@ -522,7 +562,9 @@ export async function invokeLlmReply(
             ? "Не змогла перевірити: нічого не знайшла."
             : search
               ? "Нічого путнього не знайшла."
-              : "Загубила думку, спитай ще раз.");
+              : recall
+                ? "Нічого такого не пригадую."
+                : "Загубила думку, спитай ще раз.");
       const sources = search ? (reply.sources ?? []).slice(0, MAX_SOURCES) : [];
       // Довга відповідь іде кількома повідомленнями, як дайджест. Джерела
       // дописуємо лише до останнього шматка й лише при надсиланні: в історію

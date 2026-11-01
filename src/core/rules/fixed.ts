@@ -271,6 +271,21 @@ export const fixedRules: FixedRule[] = [
     },
   },
   {
+    // «Кицюня, пригадай, що Оля казала про сінабон» або «Кицюня, згадай …».
+    // Без тексту — пригадуємо за повідомленням, на яке відповіли. Роздільник
+    // після слова обовʼязковий, щоб не ловити «пригадайте».
+    name: "chat_recall",
+    pattern: /(К|к)ицюн(я|ю), (?:при|з)гадай(?:[\s,:!?.]+([\s\S]*))?$/,
+    produce: (input, match) => {
+      const typed = match[3]?.trim() ?? "";
+      const query = typed || input.replyTo?.text?.trim() || "";
+      if (!query) {
+        return [{ kind: "reply_text", text: "Що пригадати?", replyTo: input.messageId }];
+      }
+      return [{ kind: "invoke_chat_recall", replyTo: input.messageId, query }];
+    },
+  },
+  {
     // «Кицюня, звіт» — за 7 днів, «Кицюня, звіт 30» — за 30. Admin only, тиха
     // ігнорація для інших, як і в say_in_chat. Роздільник після «звіт»
     // обовʼязковий, щоб не ловити «звітність».

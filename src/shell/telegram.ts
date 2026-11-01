@@ -753,6 +753,12 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
       });
       return;
 
+    case "invoke_chat_recall":
+      await invokeLlmReply(ctx, action.replyTo, deps.invokeLlmDeps, {
+        recall: { query: action.query },
+      });
+      return;
+
     case "invoke_digest":
       await invokeDigest(ctx, action.replyTo, action.count, deps.invokeDigestDeps);
       return;

@@ -23,6 +23,7 @@ import {
   buildPersonaPrompt,
   DIGEST_PROMPT,
   FACTCHECK_PROMPT,
+  RECALL_PROMPT,
   SEARCH_PROMPT,
 } from "./shell/llm/persona.js";
 import type { InvokeRosterDeps } from "./shell/llm/roster.js";
@@ -155,6 +156,7 @@ const personaFor = (model: string, digestModel: string, character: string | null
       visionEnabled: config.KYTSUNIA_VISION_ENABLED,
       digestEnabled: config.KYTSUNIA_DIGEST_ENABLED,
       searchEnabled: config.KYTSUNIA_SEARCH_ENABLED,
+      recallEnabled: config.KYTSUNIA_RECALL_ENABLED,
     });
     personaCache.set(key, persona);
   }
@@ -203,6 +205,10 @@ const invokeLlmDeps: InvokeLlmDeps = {
   searchWeight: config.KYTSUNIA_SEARCH_WEIGHT,
   searchPrompt: SEARCH_PROMPT,
   factcheckPrompt: FACTCHECK_PROMPT,
+  recallEnabled: config.KYTSUNIA_RECALL_ENABLED,
+  recallMaxUses: config.KYTSUNIA_RECALL_MAX_USES,
+  recallWeight: config.KYTSUNIA_RECALL_WEIGHT,
+  recallPrompt: RECALL_PROMPT,
 };
 
 const invokeDigestDeps: InvokeDigestDeps = {

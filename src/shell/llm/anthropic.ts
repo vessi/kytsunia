@@ -15,6 +15,8 @@ export type LlmReply = {
   webSearchRequests?: number;
   sources?: ReplySource[];
   stopReason?: string | null;
+  // Скільки разів модель викликала клієнтські інструменти (chat_search тощо).
+  toolCalls?: number;
 };
 
 export type ImageContent = {
@@ -47,8 +49,18 @@ export type SystemBlock = {
 
 export type SystemContent = string | SystemBlock[];
 
+// Клієнтський інструмент: бере input з tool_use, повертає текст tool_result.
+// Кинута помилка йде моделі як is_error, а не валить відповідь.
+export type ClientToolHandler = (input: unknown) => Promise<string> | string;
+
 export type ReplyOptions = {
   tools?: Anthropic.ToolUnion[];
+  // Обробники клієнтських інструментів за name. Серверні (web_search) крутить
+  // сам API, їм обробник не потрібен.
+  toolHandlers?: Record<string, ClientToolHandler>;
+  // Стеля раундів «tool_use → tool_result». Після останнього модель мусить
+  // відповісти текстом (tool_choice none).
+  maxToolRounds?: number;
 };
 
 export type LlmClient = {
@@ -115,31 +127,101 @@ export function extractReply(content: readonly Anthropic.ContentBlock[]): {
   };
 }
 
+type CreateMessage = (
+  params: Anthropic.MessageCreateParamsNonStreaming,
+) => Promise<Anthropic.Message>;
+
+const DEFAULT_MAX_TOOL_ROUNDS = 3;
+
 export function makeLlmClient(apiKey: string): LlmClient {
   const client = new Anthropic({ apiKey });
+  return makeLlmClientFrom((params) => client.messages.create(params));
+}
 
+/**
+ * Клієнт поверх функції create: у проді це SDK, у тестах фейк. Один виклик
+ * reply — це цикл: поки модель зупиняється на tool_use клієнтського
+ * інструмента, виконуємо його й повертаємо результат наступним ходом. Токени
+ * всіх раундів сумуються, бо для обліку це одна відповідь.
+ */
+export function makeLlmClientFrom(create: CreateMessage): LlmClient {
   return {
     reply: async (system, userMessage, model, maxTokens, options) => {
-      const response = await client.messages.create({
-        model,
-        max_tokens: maxTokens ?? DEFAULT_MAX_TOKENS,
-        system,
-        messages: [{ role: "user", content: userMessage }],
-        ...(options?.tools ? { tools: options.tools } : {}),
-      });
+      const messages: Anthropic.MessageParam[] = [{ role: "user", content: userMessage }];
+      const handlers = options?.toolHandlers ?? {};
+      const maxRounds = options?.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
+      const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, webSearch: 0 };
+      let toolCalls = 0;
 
-      const { text, sources } = extractReply(response.content);
+      for (let round = 0; ; round++) {
+        // Після стелі раундів інструменти лишаються в запиті (API вимагає їх,
+        // поки в messages є tool_use), але викликати їх більше не можна.
+        const exhausted = round >= maxRounds;
+        const response = await create({
+          model,
+          max_tokens: maxTokens ?? DEFAULT_MAX_TOKENS,
+          system,
+          messages,
+          ...(options?.tools ? { tools: options.tools } : {}),
+          ...(exhausted && options?.tools ? { tool_choice: { type: "none" } } : {}),
+        });
 
-      return {
-        text,
-        inputTokens: response.usage.input_tokens,
-        outputTokens: response.usage.output_tokens,
-        cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
-        cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
-        webSearchRequests: response.usage.server_tool_use?.web_search_requests ?? 0,
-        sources,
-        stopReason: response.stop_reason,
-      };
+        usage.input += response.usage.input_tokens;
+        usage.output += response.usage.output_tokens;
+        usage.cacheRead += response.usage.cache_read_input_tokens ?? 0;
+        usage.cacheWrite += response.usage.cache_creation_input_tokens ?? 0;
+        usage.webSearch += response.usage.server_tool_use?.web_search_requests ?? 0;
+
+        const toolUses = response.content.filter(
+          (block): block is Anthropic.ToolUseBlock => block.type === "tool_use",
+        );
+        if (response.stop_reason !== "tool_use" || toolUses.length === 0 || exhausted) {
+          const { text, sources } = extractReply(response.content);
+          return {
+            text,
+            inputTokens: usage.input,
+            outputTokens: usage.output,
+            cacheReadTokens: usage.cacheRead,
+            cacheWriteTokens: usage.cacheWrite,
+            webSearchRequests: usage.webSearch,
+            sources,
+            stopReason: response.stop_reason,
+            toolCalls,
+          };
+        }
+
+        toolCalls += toolUses.length;
+        const results = await Promise.all(
+          toolUses.map((use): Promise<Anthropic.ToolResultBlockParam> => runTool(use, handlers)),
+        );
+        messages.push({ role: "assistant", content: response.content });
+        messages.push({ role: "user", content: results });
+      }
     },
   };
+}
+
+async function runTool(
+  use: Anthropic.ToolUseBlock,
+  handlers: Record<string, ClientToolHandler>,
+): Promise<Anthropic.ToolResultBlockParam> {
+  const handler = handlers[use.name];
+  if (!handler) {
+    return {
+      type: "tool_result",
+      tool_use_id: use.id,
+      content: `Інструмента ${use.name} немає.`,
+      is_error: true,
+    };
+  }
+  try {
+    return { type: "tool_result", tool_use_id: use.id, content: await handler(use.input) };
+  } catch (err) {
+    return {
+      type: "tool_result",
+      tool_use_id: use.id,
+      content: err instanceof Error ? err.message : String(err),
+      is_error: true,
+    };
+  }
 }

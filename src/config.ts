@@ -126,6 +126,18 @@ const envSchema = z.object({
   KYTSUNIA_SEARCH_MAX_USES: envValue(z.coerce.number().int().positive().default(3)),
   // Скільки слотів добового ліміту зʼїдає відповідь з пошуком.
   KYTSUNIA_SEARCH_WEIGHT: envValue(z.coerce.number().int().positive().default(3)),
+  // Пошук по історії чату на явну команду «Кицюня, пригадай».
+  KYTSUNIA_RECALL_ENABLED: envValue(
+    z
+      .string()
+      .default("true")
+      .transform((v) => v === "true" || v === "1"),
+  ),
+  // Скільки пошуків по історії модель може зробити за одну відповідь: кожен —
+  // ще один виклик моделі.
+  KYTSUNIA_RECALL_MAX_USES: envValue(z.coerce.number().int().positive().default(4)),
+  // Скільки слотів добового ліміту зʼїдає відповідь із пригадуванням.
+  KYTSUNIA_RECALL_WEIGHT: envValue(z.coerce.number().int().positive().default(2)),
   // Самоеволюція промпту під чат. Вмикається командою на чат; цей прапорець —
   // лише аварійний вимикач для всіх чатів одразу.
   KYTSUNIA_EVOLVE_ENABLED: envValue(

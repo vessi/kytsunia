@@ -47,6 +47,7 @@ const persona = buildPersonaPrompt({
   visionEnabled: config.KYTSUNIA_VISION_ENABLED,
   digestEnabled: config.KYTSUNIA_DIGEST_ENABLED,
   searchEnabled: config.KYTSUNIA_SEARCH_ENABLED,
+  recallEnabled: config.KYTSUNIA_RECALL_ENABLED,
 });
 
 log.info({ count: inputs.length, runs, model: config.LLM_MODEL }, "starting persona eval");

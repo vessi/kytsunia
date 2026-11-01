@@ -147,6 +147,10 @@ function makeBaseDeps(overrides: Partial<InvokeLlmDeps> = {}): InvokeLlmDeps {
     searchMaxUses: 3,
     searchWeight: 3,
     searchPrompt: "SEARCH",
+    recallEnabled: true,
+    recallMaxUses: 4,
+    recallWeight: 2,
+    recallPrompt: "RECALL",
     factcheckPrompt: "FACTCHECK",
     ...overrides,
   };
@@ -1611,6 +1615,152 @@ describe("invokeLlmReply: typing indicator", () => {
     );
 
     expect(startTyping).not.toHaveBeenCalled();
+  });
+});
+
+describe("invokeLlmReply: chat recall", () => {
+  const opened: InvokeLlmDeps[] = [];
+
+  afterEach(() => {
+    for (const d of opened.splice(0)) d.db.close();
+  });
+
+  function recallDeps(overrides: Partial<InvokeLlmDeps> = {}): InvokeLlmDeps {
+    const deps = makeBaseDeps({ model: "claude-sonnet-5", persona: () => "PERSONA", ...overrides });
+    opened.push(deps);
+    return deps;
+  }
+
+  function makeRecallLlm() {
+    const calls: Array<{
+      system: SystemContent;
+      content: UserContent;
+      maxTokens: number | undefined;
+      options: ReplyOptions | undefined;
+    }> = [];
+    const client: LlmClient = {
+      reply: async (system, content, _model, maxTokens, options) => {
+        calls.push({ system, content, maxTokens, options });
+        return {
+          text: "Оля казала 12.03.",
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          toolCalls: 1,
+        };
+      },
+    };
+    return { client, calls };
+  }
+
+  const RECALL = { recall: { query: "сінабон" } };
+
+  it("attaches the chat_search tool with a handler, the round cap and a bigger budget", async () => {
+    const llm = makeRecallLlm();
+    const { ctx } = makeCtx({ text: "Кицюня, пригадай сінабон" });
+    await invokeLlmReply(ctx, 999, recallDeps({ llmClient: llm.client, recallMaxUses: 5 }), RECALL);
+
+    const options = llm.calls[0]?.options;
+    expect(options?.tools?.[0]).toMatchObject({ name: "chat_search" });
+    expect(options?.toolHandlers?.chat_search).toBeTypeOf("function");
+    expect(options?.maxToolRounds).toBe(5);
+    expect(llm.calls[0]?.maxTokens).toBeGreaterThan(500);
+  });
+
+  it("appends the recall prompt to the persona and names the command in the text", async () => {
+    const llm = makeRecallLlm();
+    const { ctx } = makeCtx({ text: "Кицюня, пригадай" });
+    const deps = recallDeps({ llmClient: llm.client, recallPrompt: "RECALL RULES" });
+    await invokeLlmReply(ctx, 999, deps, RECALL);
+
+    const system = llm.calls[0]?.system;
+    const personaBlock = Array.isArray(system) ? system[0]?.text : system;
+    expect(personaBlock).toContain("PERSONA");
+    expect(personaBlock).toContain("RECALL RULES");
+    expect(personaBlock).not.toContain("SEARCH");
+    expect(llm.calls[0]?.content).toBe("Andriy: Кицюня, пригадай: сінабон");
+  });
+
+  it("the handler searches this chat and hides ignored senders", async () => {
+    const llm = makeRecallLlm();
+    const { ctx } = makeCtx({ text: "Кицюня, пригадай сінабон", chatId: -1001234 });
+    const deps = recallDeps({ llmClient: llm.client, isIgnored: (userId) => userId === 66 });
+    const append = makeMessageAppender(deps.db);
+    append({
+      chatId: -1001234,
+      messageId: 1,
+      ts: 1_700_000_000_000,
+      senderId: 5,
+      senderName: "Оля",
+      text: "їла сінабон",
+      kind: "text",
+    });
+    append({
+      chatId: -1001234,
+      messageId: 2,
+      ts: 1_700_000_001_000,
+      senderId: 66,
+      senderName: "Троль",
+      text: "сінабон фу",
+      kind: "text",
+    });
+    append({
+      chatId: 42,
+      messageId: 3,
+      ts: 1_700_000_002_000,
+      senderId: 5,
+      senderName: "Оля",
+      text: "сінабон в іншому чаті",
+      kind: "text",
+    });
+    await invokeLlmReply(ctx, 999, deps, RECALL);
+
+    const handler = llm.calls[0]?.options?.toolHandlers?.chat_search;
+    if (!handler) throw new Error("no handler");
+    const out = await handler({ query: "сінабон" });
+    expect(out).toContain("Збігів: 1.");
+    expect(out).toContain("Оля");
+    expect(out).toContain("їла сінабон");
+    expect(out).toContain("https://t.me/c/1234/1");
+    expect(out).not.toContain("Троль");
+    expect(out).not.toContain("іншому чаті");
+  });
+
+  it("charges the recall weight", async () => {
+    const llm = makeRecallLlm();
+    const { ctx } = makeCtx({ text: "Кицюня, пригадай сінабон" });
+    const deps = recallDeps({ llmClient: llm.client, recallWeight: 2 });
+    await invokeLlmReply(ctx, 999, deps, RECALL);
+    expect(deps.llmCallStore.record).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "ok", weight: 2 }),
+    );
+  });
+
+  it("answers without calling the model when recall is disabled", async () => {
+    const llm = makeRecallLlm();
+    const { ctx, reply } = makeCtx({ text: "Кицюня, пригадай сінабон" });
+    const deps = recallDeps({ llmClient: llm.client, recallEnabled: false });
+    await invokeLlmReply(ctx, 999, deps, RECALL);
+
+    expect(llm.calls).toHaveLength(0);
+    expect(reply.mock.calls[0]?.[0]).toContain("не можу");
+  });
+
+  it("falls back to a recall-flavoured line when the model returns nothing", async () => {
+    const client: LlmClient = {
+      reply: async () => ({
+        text: "",
+        inputTokens: 1,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        stopReason: "max_tokens",
+      }),
+    };
+    const { ctx, reply } = makeCtx({ text: "Кицюня, пригадай сінабон" });
+    await invokeLlmReply(ctx, 999, recallDeps({ llmClient: client }), RECALL);
+    expect(reply.mock.calls[0]?.[0]).toBe("Нічого такого не пригадую.");
   });
 });
 

@@ -15,6 +15,7 @@ const base = {
   visionEnabled: true,
   digestEnabled: true,
   searchEnabled: true,
+  recallEnabled: true,
 };
 
 describe("modelDisplayName", () => {
@@ -83,6 +84,12 @@ describe("buildPersonaPrompt", () => {
     const off = buildPersonaPrompt({ ...base, searchEnabled: false });
     expect(off).not.toContain("«Кицюня, пошукай …»");
     expect(off).toContain("В інтернет не ходиш");
+  });
+
+  it("describes chat recall only when it is enabled", () => {
+    expect(buildPersonaPrompt(base)).toContain("«Кицюня, пригадай …»");
+    const off = buildPersonaPrompt({ ...base, recallEnabled: false });
+    expect(off).not.toContain("«Кицюня, пригадай …»");
   });
 
   it("describes vision according to the flag", () => {

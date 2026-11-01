@@ -1,6 +1,10 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { describe, expect, it } from "vitest";
-import { extractReply, webSearchTool } from "../../../src/shell/llm/anthropic.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  extractReply,
+  makeLlmClientFrom,
+  webSearchTool,
+} from "../../../src/shell/llm/anthropic.js";
 
 // Блоки у формі, в якій їх повертає API; поля, які extractReply не читає, опущено.
 function blocks(...items: Array<Record<string, unknown>>): Anthropic.ContentBlock[] {
@@ -85,5 +89,153 @@ describe("webSearchTool", () => {
     const tool = webSearchTool(3);
     expect(tool).toMatchObject({ type: "web_search_20250305", name: "web_search", max_uses: 3 });
     expect(tool.user_location).toEqual({ type: "approximate", timezone: "Europe/Kyiv" });
+  });
+});
+
+describe("makeLlmClientFrom: client tool loop", () => {
+  type Params = Anthropic.MessageCreateParamsNonStreaming;
+
+  function message(
+    content: Array<Record<string, unknown>>,
+    stopReason: string,
+    usage: Partial<Anthropic.Usage> = {},
+  ): Anthropic.Message {
+    return {
+      id: "msg",
+      type: "message",
+      role: "assistant",
+      model: "m",
+      content: blocks(...content),
+      stop_reason: stopReason,
+      stop_sequence: null,
+      usage: { input_tokens: 10, output_tokens: 5, ...usage },
+    } as unknown as Anthropic.Message;
+  }
+
+  const useSearch = (id: string, query: string) => ({
+    type: "tool_use",
+    id,
+    name: "chat_search",
+    input: { query },
+  });
+
+  function fakeCreate(responses: Anthropic.Message[]) {
+    const calls: Params[] = [];
+    const create = async (params: Params) => {
+      calls.push(params);
+      const next = responses.shift();
+      if (!next) throw new Error("no more responses");
+      return next;
+    };
+    return { create, calls };
+  }
+
+  it("runs the handler, feeds the result back and returns the final text with summed usage", async () => {
+    const { create, calls } = fakeCreate([
+      message([text("Гляну."), useSearch("tu_1", "сінабон")], "tool_use", {
+        input_tokens: 100,
+        output_tokens: 20,
+      }),
+      message([text("Оля їла сінабон 12.03.")], "end_turn", {
+        input_tokens: 150,
+        output_tokens: 30,
+        cache_read_input_tokens: 90,
+      }),
+    ]);
+    const handler = vi.fn(async (input: unknown) => `знайдено: ${JSON.stringify(input)}`);
+    const client = makeLlmClientFrom(create);
+
+    const reply = await client.reply("SYS", "Кицюня, пригадай сінабон", "m", 700, {
+      tools: [{ name: "chat_search", input_schema: { type: "object" } }],
+      toolHandlers: { chat_search: handler },
+    });
+
+    expect(handler).toHaveBeenCalledWith({ query: "сінабон" });
+    expect(reply.text).toBe("Оля їла сінабон 12.03.");
+    expect(reply.toolCalls).toBe(1);
+    expect(reply.inputTokens).toBe(250);
+    expect(reply.outputTokens).toBe(50);
+    expect(reply.cacheReadTokens).toBe(90);
+
+    expect(calls).toHaveLength(2);
+    const second = calls[1]?.messages ?? [];
+    expect(second).toHaveLength(3);
+    expect(second[1]?.role).toBe("assistant");
+    expect(second[2]).toEqual({
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: "tu_1", content: 'знайдено: {"query":"сінабон"}' },
+      ],
+    });
+    expect(calls[1]?.tool_choice).toBeUndefined();
+  });
+
+  it("returns a handler error to the model as is_error instead of failing the reply", async () => {
+    const { create, calls } = fakeCreate([
+      message([useSearch("tu_1", "x")], "tool_use"),
+      message([text("Не вийшло пошукати.")], "end_turn"),
+    ]);
+    const client = makeLlmClientFrom(create);
+    const reply = await client.reply("SYS", "q", "m", 700, {
+      tools: [{ name: "chat_search", input_schema: { type: "object" } }],
+      toolHandlers: {
+        chat_search: () => {
+          throw new Error("база впала");
+        },
+      },
+    });
+    expect(reply.text).toBe("Не вийшло пошукати.");
+    expect(calls[1]?.messages[2]?.content).toEqual([
+      { type: "tool_result", tool_use_id: "tu_1", content: "база впала", is_error: true },
+    ]);
+  });
+
+  it("answers an unknown tool with an error result", async () => {
+    const { create, calls } = fakeCreate([
+      message([{ type: "tool_use", id: "tu_9", name: "nope", input: {} }], "tool_use"),
+      message([text("ок")], "end_turn"),
+    ]);
+    await makeLlmClientFrom(create).reply("SYS", "q", "m", 700, {
+      tools: [],
+      toolHandlers: {},
+    });
+    expect(calls[1]?.messages[2]?.content).toEqual([
+      {
+        type: "tool_result",
+        tool_use_id: "tu_9",
+        content: "Інструмента nope немає.",
+        is_error: true,
+      },
+    ]);
+  });
+
+  it("forces a text answer once the round cap is reached", async () => {
+    const { create, calls } = fakeCreate([
+      message([useSearch("tu_1", "a")], "tool_use"),
+      message([useSearch("tu_2", "b")], "tool_use"),
+      message([text("Нічого не знайшла.")], "end_turn"),
+    ]);
+    const handler = vi.fn(async () => "нічого");
+    const reply = await makeLlmClientFrom(create).reply("SYS", "q", "m", 700, {
+      tools: [{ name: "chat_search", input_schema: { type: "object" } }],
+      toolHandlers: { chat_search: handler },
+      maxToolRounds: 2,
+    });
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(reply.toolCalls).toBe(2);
+    expect(reply.text).toBe("Нічого не знайшла.");
+    expect(calls[0]?.tool_choice).toBeUndefined();
+    expect(calls[1]?.tool_choice).toBeUndefined();
+    expect(calls[2]?.tool_choice).toEqual({ type: "none" });
+  });
+
+  it("does not loop when no client tools are involved", async () => {
+    const { create, calls } = fakeCreate([message([text("Привіт.")], "end_turn")]);
+    const reply = await makeLlmClientFrom(create).reply("SYS", "q", "m");
+    expect(reply.text).toBe("Привіт.");
+    expect(reply.toolCalls).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.tools).toBeUndefined();
+    expect(calls[0]?.max_tokens).toBe(500);
   });
 });

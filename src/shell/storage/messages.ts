@@ -226,3 +226,120 @@ export function getAnchoredRecentMessages(
   if (rows.length >= step) return rows;
   return getRecentMessages(db, chatId, step, excludeMsgId);
 }
+
+// Повнотекстовий пошук («Кицюня, пригадай …»).
+
+export type MessageSearchParams = {
+  // Довільні слова; у FTS-запит перетворює toFtsQuery.
+  query: string;
+  // Підрядок імені автора без урахування регістру. Фільтрується в JS, бо
+  // LIKE і lower() у SQLite без ICU не знають кирилиці.
+  sender?: string;
+  // Межі часу в мс: [afterTs, beforeTs).
+  afterTs?: number;
+  beforeTs?: number;
+  limit: number;
+  // Кого не показувати (ігноровані, забанені): їхні рядки є в базі, але в
+  // контекст моделі їх не даємо, як і їхні фото.
+  exclude?: (senderId: number) => boolean;
+};
+
+export type MessageSearchHit = {
+  msgId: number;
+  ts: number;
+  senderId: number;
+  senderName: string;
+  text: string;
+  replyToAuthorName: string | null;
+};
+
+export type MessageSearchResult = {
+  // Від найновіших до найстарших, не більше за limit.
+  hits: MessageSearchHit[];
+  // Скільки збіглося всього (до SEARCH_SCAN_CAP), щоб модель знала, чи звужувати.
+  total: number;
+};
+
+// Скільки рядків читати з індексу до фільтрів у JS. Хіт у чаті — десятки,
+// не тисячі; стеля береже від «а*» на всю історію.
+const SEARCH_SCAN_CAP = 500;
+
+/**
+ * Довільні слова → безпечний FTS5-запит: кожне слово в лапках і з префіксним
+ * «*», усі слова обовʼязкові (неявний AND). Лапки й оператори з вхідного
+ * тексту не доходять до парсера FTS, бо ріжемо по всьому, що не літера й не
+ * цифра: «памʼять» стає "пам"* "ять"*, і це краще за синтаксичну помилку.
+ * Слова з однієї літери відкидаємо: "а"* збіглося б із половиною чату.
+ * Повертає null, якщо шукати нема чого.
+ */
+export function toFtsQuery(raw: string): string | null {
+  const seen = new Set<string>();
+  const terms: string[] = [];
+  for (const token of raw.split(/[^\p{L}\p{N}]+/u)) {
+    const t = token.toLocaleLowerCase("uk-UA");
+    if (t.length < 2 || seen.has(t)) continue;
+    seen.add(t);
+    terms.push(`"${t}"*`);
+  }
+  return terms.length > 0 ? terms.join(" ") : null;
+}
+
+interface SearchRow {
+  msg_id: number;
+  ts: number;
+  sender_id: number;
+  sender_name: string | null;
+  text: string;
+  reply_to_author_name: string | null;
+}
+
+export function searchMessages(
+  db: Db,
+  chatId: number,
+  params: MessageSearchParams,
+): MessageSearchResult {
+  const fts = toFtsQuery(params.query);
+  if (fts === null) return { hits: [], total: 0 };
+
+  // Row-value IN замість join-у: у FTS5 MATCH пишеться через імʼя таблиці, а
+  // з аліасом це не працює.
+  const rows = db
+    .prepare(
+      `SELECT msg_id, ts, sender_id, sender_name, text, reply_to_author_name
+       FROM messages
+       WHERE chat_id = ?
+         AND ts >= ? AND ts < ?
+         AND (chat_id, msg_id) IN (
+           SELECT chat_id, msg_id FROM messages_fts WHERE messages_fts MATCH ? AND chat_id = ?
+         )
+       ORDER BY ts DESC
+       LIMIT ?`,
+    )
+    .all(
+      chatId,
+      params.afterTs ?? 0,
+      params.beforeTs ?? Number.MAX_SAFE_INTEGER,
+      fts,
+      chatId,
+      SEARCH_SCAN_CAP,
+    ) as SearchRow[];
+
+  const senderNeedle = params.sender?.trim().toLocaleLowerCase("uk-UA") ?? "";
+  const filtered = rows.filter((r) => {
+    if (params.exclude?.(r.sender_id)) return false;
+    if (!senderNeedle) return true;
+    return (r.sender_name ?? "").toLocaleLowerCase("uk-UA").includes(senderNeedle);
+  });
+
+  return {
+    total: filtered.length,
+    hits: filtered.slice(0, Math.max(params.limit, 0)).map((r) => ({
+      msgId: r.msg_id,
+      ts: r.ts,
+      senderId: r.sender_id,
+      senderName: r.sender_name ?? "",
+      text: r.text,
+      replyToAuthorName: r.reply_to_author_name,
+    })),
+  };
+}

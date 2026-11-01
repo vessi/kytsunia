@@ -621,6 +621,50 @@ describe("fixedRules: web_search", () => {
   });
 });
 
+describe("fixedRules: chat_recall", () => {
+  const rule = findRule("chat_recall");
+
+  function produce(text: string, overrides: Partial<MessageInput> = {}) {
+    const m = rule.pattern.exec(text);
+    if (!m) throw new Error(`no match: ${text}`);
+    return rule.produce(buildInput({ text, ...overrides }), m, buildState());
+  }
+
+  const reply = { messageId: 50, authorId: 1, authorName: "Olha" };
+
+  it("takes the query typed after «пригадай»", () => {
+    expect(produce("Кицюня, пригадай, що Оля казала про сінабон")).toEqual([
+      { kind: "invoke_chat_recall", replyTo: 100, query: "що Оля казала про сінабон" },
+    ]);
+  });
+
+  it("accepts «згадай» and a lowercase vocative address", () => {
+    expect(produce("кицюню, згадай: сінабон")).toEqual([
+      { kind: "invoke_chat_recall", replyTo: 100, query: "сінабон" },
+    ]);
+  });
+
+  it("recalls by the replied message when nothing is typed", () => {
+    expect(
+      produce("Кицюня, пригадай", { replyTo: { ...reply, text: "а де той рецепт?" } }),
+    ).toEqual([{ kind: "invoke_chat_recall", replyTo: 100, query: "а де той рецепт?" }]);
+  });
+
+  it("asks what to recall when there is neither a query nor a reply text", () => {
+    expect(produce("Кицюня, пригадай")).toEqual([
+      { kind: "reply_text", text: "Що пригадати?", replyTo: 100 },
+    ]);
+    expect(
+      produce("Кицюня, пригадай", { replyTo: { ...reply, photoFileId: "f", photoUniqueId: "u" } }),
+    ).toEqual([{ kind: "reply_text", text: "Що пригадати?", replyTo: 100 }]);
+  });
+
+  it("does not match a longer word", () => {
+    expect(rule.pattern.test("Кицюня, пригадайте всі, що було")).toBe(false);
+    expect(rule.pattern.test("Кицюня, згадайте")).toBe(false);
+  });
+});
+
 describe("fixedRules: factcheck", () => {
   const rule = findRule("factcheck");
 
