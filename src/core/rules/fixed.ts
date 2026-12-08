@@ -3,7 +3,10 @@ import type { Action, MessageInput, State } from "../types.js";
 export type FixedRule = {
   name: string;
   pattern: RegExp;
-  produce: (input: MessageInput, match: RegExpExecArray, state: State) => Action[];
+  // null — правило «не для цього автора» (адмінська команда від не-адміна):
+  // matcher іде далі, і фраза дістається моделі як звичайне звернення.
+  // [] — правило спрацювало, але робити нічого (наприклад, кривий аргумент).
+  produce: (input: MessageInput, match: RegExpExecArray, state: State) => Action[] | null;
 };
 
 type ActorRole = "owner" | "moderator" | "chat_admin" | "none";
@@ -20,10 +23,30 @@ function actorRole(input: MessageInput, state: State): ActorRole {
   return "none";
 }
 
+// Назва гіфки чи стікера стає regex-шаблоном (див. dynamic.ts). Спецсимволи
+// regex у назві або ламали б шаблон (і matcher на кожному повідомленні), або
+// давали б катастрофічний backtracking. Крапку не забороняємо: з нею вже
+// записані старі правила, і вона безпечна.
+const UNSAFE_RULE_NAME = /[\\^$*+?()[\]{}|]/;
+
+function isSafeRuleName(name: string): boolean {
+  return !UNSAFE_RULE_NAME.test(name);
+}
+
+function unsafeNameReply(input: MessageInput): Action {
+  return {
+    kind: "reply_text",
+    text: "Без спецсимволів у назві, будь ласка: лише літери, цифри, пробіли й розділові знаки.",
+    replyTo: input.messageId,
+  };
+}
+
 export const fixedRules: FixedRule[] = [
   {
+    // Лише голе «Кицюня!» як усе повідомлення. «Дякую, Кицюня!» чи «Кицюня!
+    // Як справи?» — звернення, їх веде LLM-fallback.
     name: "address_react",
-    pattern: /(К|к)ицюн(я|ю)!/,
+    pattern: /^\s*(К|к)ицюн(я|ю)!+\s*$/,
     produce: () => [{ kind: "react", emoji: "🤔" }],
   },
   {
@@ -69,7 +92,7 @@ export const fixedRules: FixedRule[] = [
     pattern: /(К|к)ицюн(я|ю), скажи в (-\d*) (.*)/,
     produce: (input, match, state) => {
       // Admin only. Тиха ігнорація для не-адмінів — не розкриваємо існування команди.
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const chatIdStr = match[3];
       const text = match[4];
       if (!chatIdStr || !text) return [];
@@ -82,7 +105,7 @@ export const fixedRules: FixedRule[] = [
     name: "leave_chat_by_id",
     pattern: /(К|к)ицюн(я|ю), покинь (-\d+)[\s!?.]*$/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const chatId = Number.parseInt(match[3] ?? "", 10);
       if (Number.isNaN(chatId)) return [];
       return [{ kind: "leave_chat", chatId, replyTo: input.messageId, replyChatId: input.chatId }];
@@ -92,7 +115,7 @@ export const fixedRules: FixedRule[] = [
     name: "leave_here",
     pattern: /(К|к)ицюн(я|ю), покинь (?:цей )?чат[\s!?.]*$/,
     produce: (input, _match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       return [
         {
           kind: "leave_chat",
@@ -120,6 +143,7 @@ export const fixedRules: FixedRule[] = [
       const name = match[3];
       const fileId = input.replyTo?.animationFileId;
       if (!name || !fileId) return [];
+      if (!isSafeRuleName(name)) return [unsafeNameReply(input)];
       return [
         { kind: "register_dynamic_rule", spec: { pattern: `${name}.гіф`, type: "gif", fileId } },
         { kind: "reply_text", text: `Записала як ${name}`, replyTo: input.messageId },
@@ -133,6 +157,7 @@ export const fixedRules: FixedRule[] = [
       const name = match[3];
       const fileId = input.replyTo?.stickerFileId;
       if (!name || !fileId) return [];
+      if (!isSafeRuleName(name)) return [unsafeNameReply(input)];
       return [
         {
           kind: "register_dynamic_rule",
@@ -292,7 +317,7 @@ export const fixedRules: FixedRule[] = [
     name: "usage_report",
     pattern: /(К|к)ицюн(я|ю), звіт(?:\s+(\d+))?(?:[!?.\s,]|$)/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const raw = match[3];
       const parsed = raw ? Number.parseInt(raw, 10) : 7;
       const days = Math.min(Math.max(Number.isNaN(parsed) ? 7 : parsed, 1), 90);
@@ -306,7 +331,7 @@ export const fixedRules: FixedRule[] = [
     name: "special_instruction_add",
     pattern: /(К|к)ицюн(я|ю), спеціальна інструкція(?:[\s,:!?.]+([\s\S]*))?$/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const typed = match[3]?.trim() ?? "";
       const text = typed || input.replyTo?.text?.trim() || "";
       if (!text) {
@@ -322,7 +347,7 @@ export const fixedRules: FixedRule[] = [
     name: "special_instructions_list",
     pattern: /(К|к)ицюн(я|ю), спеціальні інструкції(?:[!?.\s,]|$)/,
     produce: (input, _match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       return [
         { kind: "list_special_instructions", replyTo: input.messageId, chatId: input.chatId },
       ];
@@ -333,7 +358,7 @@ export const fixedRules: FixedRule[] = [
     name: "special_instruction_remove",
     pattern: /(К|к)ицюн(я|ю), забудь інструкцію\s+#?(\d+)/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const id = Number.parseInt(match[3] ?? "", 10);
       if (Number.isNaN(id)) return [];
       return [
@@ -347,7 +372,7 @@ export const fixedRules: FixedRule[] = [
     name: "digest_model",
     pattern: /(К|к)ицюн(я|ю), модель дайджесту(?:\s*[!?.]*$|[\s:]+(.+?)[\s!?.]*$)/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const arg = match[3]?.trim() ?? "";
       const base = { replyTo: input.messageId, chatId: input.chatId };
       if (!arg) return [{ kind: "show_digest_model", ...base }];
@@ -365,7 +390,7 @@ export const fixedRules: FixedRule[] = [
     name: "chat_model",
     pattern: /(К|к)ицюн(я|ю), модель(?:\s*[!?.]*$|[\s:]+(.+?)[\s!?.]*$)/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const arg = match[3]?.trim() ?? "";
       const base = { replyTo: input.messageId, chatId: input.chatId };
       if (!arg) return [{ kind: "show_chat_model", ...base }];
@@ -382,7 +407,7 @@ export const fixedRules: FixedRule[] = [
     name: "chat_persona",
     pattern: /(К|к)ицюн(я|ю), персона(?:\s*[!?.]*$|[\s:,]+([\s\S]+?)\s*$)/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const base = { replyTo: input.messageId, chatId: input.chatId };
       const typed = match[3]?.trim() ?? "";
       if (/^(скинь|скинути|дефолт|за замовчуванням)[!?.]*$/i.test(typed)) {
@@ -399,7 +424,7 @@ export const fixedRules: FixedRule[] = [
     name: "evolve_now",
     pattern: /(К|к)ицюн(я|ю), еволюціонуй зараз(?:[!?.\s,]|$)/,
     produce: (input, _match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       return [{ kind: "evolve_now", replyTo: input.messageId, chatId: input.chatId }];
     },
   },
@@ -409,7 +434,7 @@ export const fixedRules: FixedRule[] = [
     name: "evolve_on",
     pattern: /(К|к)ицюн(я|ю), еволюціонуй(?:[\s,:]+(\d+))?[\s!?.]*$/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const base = { replyTo: input.messageId, chatId: input.chatId };
       const every = match[3] === undefined ? undefined : Number.parseInt(match[3], 10);
       return [{ kind: "set_evolve", ...base, ...(every !== undefined ? { every } : {}) }];
@@ -420,7 +445,7 @@ export const fixedRules: FixedRule[] = [
     name: "evolve_off",
     pattern: /(К|к)ицюн(я|ю), не еволюціонуй(?:[!?.\s,]|$)/,
     produce: (input, _match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       return [{ kind: "stop_evolve", replyTo: input.messageId, chatId: input.chatId }];
     },
   },
@@ -432,7 +457,7 @@ export const fixedRules: FixedRule[] = [
     name: "evolution",
     pattern: /(К|к)ицюн(я|ю), еволюці[яюї](?:\s*[!?.]*$|[\s:,]+(.+?)[\s!?.]*$)/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const base = { replyTo: input.messageId, chatId: input.chatId };
       const arg = (match[3] ?? "").trim().toLowerCase();
       if (/^(скинь|скинути|забудь)$/.test(arg)) return [{ kind: "reset_evolution", ...base }];
@@ -449,7 +474,7 @@ export const fixedRules: FixedRule[] = [
     name: "digest_max",
     pattern: /(К|к)ицюн(я|ю), ліміт дайджесту(?:\s*[!?.]*$|[\s:]+(.+?)[\s!?.]*$)/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const arg = match[3]?.trim() ?? "";
       const base = { replyTo: input.messageId, chatId: input.chatId };
       if (/^(скинь|скинути|дефолт|за замовчуванням)$/i.test(arg)) {
@@ -474,7 +499,7 @@ export const fixedRules: FixedRule[] = [
     pattern: /(К|к)ицюн(я|ю), не ігноруй(?:[!?.\s,]|$)/,
     produce: (input, _match, state) => {
       const role = actorRole(input, state);
-      if (role === "none" || role === "chat_admin") return [];
+      if (role === "none" || role === "chat_admin") return null;
       const target = input.replyTo;
       if (!target) return [{ kind: "reply_text", text: "Кого?", replyTo: input.messageId }];
       return [
@@ -497,7 +522,7 @@ export const fixedRules: FixedRule[] = [
     pattern: /(К|к)ицюн(я|ю), ігноруй(?:[!?.\s,]|$)/,
     produce: (input, _match, state) => {
       const role = actorRole(input, state);
-      if (role === "none" || role === "chat_admin") return [];
+      if (role === "none" || role === "chat_admin") return null;
       const target = input.replyTo;
       if (!target) return [{ kind: "reply_text", text: "Кого?", replyTo: input.messageId }];
       const protectedTarget =
@@ -527,7 +552,7 @@ export const fixedRules: FixedRule[] = [
     pattern: /(К|к)ицюн(я|ю), кого ігноруєш\??/,
     produce: (input, _match, state) => {
       const role = actorRole(input, state);
-      if (role === "none" || role === "chat_admin") return [];
+      if (role === "none" || role === "chat_admin") return null;
       return [
         {
           kind: "list_ignored",
@@ -545,7 +570,7 @@ export const fixedRules: FixedRule[] = [
     pattern: /(К|к)ицюн(я|ю), онови профілі(?:[!?.\s,]|$)/,
     produce: (input, _match, state) => {
       const role = actorRole(input, state);
-      if (role === "none") return [];
+      if (role === "none") return null;
       return [
         {
           kind: "refresh_profiles",
@@ -563,7 +588,7 @@ export const fixedRules: FixedRule[] = [
     name: "announce",
     pattern: /(К|к)ицюн(я|ю), оголоси( своїми словами)?(?:[\s,:!?.]+([\s\S]*))?$/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const typed = match[4]?.trim() ?? "";
       const text = typed || input.replyTo?.text?.trim() || "";
       if (!text) return [{ kind: "reply_text", text: "Що оголосити?", replyTo: input.messageId }];
@@ -575,7 +600,7 @@ export const fixedRules: FixedRule[] = [
     name: "set_announce",
     pattern: /(К|к)ицюн(я|ю), (без оголошень|з оголошеннями)(?:[!?.\s,]|$)/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       return [
         {
           kind: "set_announce",
@@ -592,7 +617,7 @@ export const fixedRules: FixedRule[] = [
     name: "list_abuse",
     pattern: /(К|к)ицюн(я|ю), хто аб(ʼ|')юзить\??/,
     produce: (input, _match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       return [{ kind: "list_abuse", replyTo: input.messageId }];
     },
   },
@@ -601,7 +626,7 @@ export const fixedRules: FixedRule[] = [
     name: "forgive_abuse",
     pattern: /(К|к)ицюн(я|ю), пробач(?:[!?.\s,]|$)/,
     produce: (input, _match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const target = input.replyTo;
       if (!target) return [{ kind: "reply_text", text: "Кого?", replyTo: input.messageId }];
       return [
@@ -620,7 +645,7 @@ export const fixedRules: FixedRule[] = [
     name: "mention_chance",
     pattern: /(К|к)ицюн(я|ю), реакці[яю](?:[\s,:]+(\d+(?:[.,]\d+)?)\s*%?)?[\s!?.]*$/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const base = { replyTo: input.messageId, chatId: input.chatId };
       const raw = match[3]?.replace(",", ".");
       if (raw === undefined) return [{ kind: "show_mention_chance", ...base }];
@@ -637,7 +662,7 @@ export const fixedRules: FixedRule[] = [
     pattern:
       /(К|к)ицюн(я|ю), (не влазь|влазь|влазиш)(?:[\s,:]+(\d+(?:[.,]\d+)?)\s*%?)?(?:[!?.\s,]|$)/,
     produce: (input, match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       const base = { replyTo: input.messageId, chatId: input.chatId };
       if (match[3] === "влазиш") return [{ kind: "show_chime_in", ...base }];
       if (match[3] === "не влазь") return [{ kind: "set_chime_in", ...base, chance: 0 }];
@@ -653,7 +678,7 @@ export const fixedRules: FixedRule[] = [
     name: "describe_chats",
     pattern: /(К|к)ицюн(я|ю), опиши (?:всі )?чати/,
     produce: (input, _match, state) => {
-      if (state.policy.adminUserId !== input.senderId) return [];
+      if (state.policy.adminUserId !== input.senderId) return null;
       return [{ kind: "describe_chats", replyTo: input.messageId }];
     },
   },

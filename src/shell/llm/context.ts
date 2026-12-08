@@ -34,6 +34,11 @@ export type RequestOptions = {
   // Кешувати блок останніх повідомлень: має сенс лише з якореним вікном,
   // інакше префікс не збігається ніколи.
   cacheRecent?: boolean;
+  // Скільки перших повідомлень recent стабільні між викликами (якорений
+  // префікс, див. getAnchoredRecentWindow). Лише вони йдуть у кешований блок;
+  // новіші — у некешований хвіст, бо змінюються з кожною реплікою в чаті.
+  // Не задано — кешується весь блок історії, як раніше.
+  recentStableCount?: number;
 };
 
 export type LlmRequest = {
@@ -113,8 +118,8 @@ export function buildLlmRequest(
   // System розколотий на блоки:
   //   [0] persona — стабільний префікс, спільний для чатів, кешуємо.
   //   [1] блок чату: інструкції + профілі + шар адаптації — до наступної зміни, кешуємо.
-  //   [2] останні повідомлення — стабільні між кроками якоря, кешуємо.
-  //   [3] час + гілка — мінливий хвіст, без кешу.
+  //   [2] стабільний префікс історії — незмінний між кроками якоря, кешуємо.
+  //   [3] новіші повідомлення + час + гілка — мінливий хвіст, без кешу.
   // Порожні блоки не додаємо, щоб не платити за порожній text.
   const tailSections: string[] = [];
   if (nowMs !== undefined) {
@@ -139,12 +144,25 @@ export function buildLlmRequest(
   if (chatSections.length > 0) {
     system.push({ type: "text", text: chatSections.join("\n\n"), cache_control: cache });
   }
-  if (recentLines.length > 0) {
+  const recentHeader = "Контекст останніх повідомлень у чаті:";
+  const stableCount =
+    opts.cacheRecent === false
+      ? 0
+      : Math.min(opts.recentStableCount ?? recentLines.length, recentLines.length);
+  const stableLines = recentLines.slice(0, stableCount);
+  const freshLines = recentLines.slice(stableCount);
+  if (stableLines.length > 0) {
     system.push({
       type: "text",
-      text: `Контекст останніх повідомлень у чаті:\n${recentLines.join("\n")}`,
-      ...(opts.cacheRecent === false ? {} : { cache_control: cache }),
+      text: `${recentHeader}\n${stableLines.join("\n")}`,
+      cache_control: cache,
     });
+  }
+  if (freshLines.length > 0) {
+    // Продовження історії: без заголовка, якщо початок уже в кешованому блоці.
+    tailSections.unshift(
+      stableLines.length > 0 ? freshLines.join("\n") : `${recentHeader}\n${freshLines.join("\n")}`,
+    );
   }
   if (tailSections.length > 0) {
     system.push({ type: "text", text: tailSections.join("\n\n") });

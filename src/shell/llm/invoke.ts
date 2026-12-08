@@ -7,7 +7,7 @@ import type { Db } from "../storage/db.js";
 import type { InstructionStore } from "../storage/instructions.js";
 import type { LlmCallStore } from "../storage/llm-calls.js";
 import {
-  getAnchoredRecentMessages,
+  getAnchoredRecentWindow,
   getRecentMessages,
   type MessageAppender,
   type RecentMessageRow,
@@ -370,7 +370,12 @@ export async function invokeLlmReply(
     // 4. Зібрати recent context (логічні повідомлення з альбомами вже згрупованими).
     // Якорене вікно: від recentContextSize до 2x повідомлень, стабільне між
     // кроками, щоб блок історії читався з кешу.
-    const recentRows = getAnchoredRecentMessages(deps.db, chatId, deps.recentContextSize, replyTo);
+    const { rows: recentRows, stableCount: recentStableCount } = getAnchoredRecentWindow(
+      deps.db,
+      chatId,
+      deps.recentContextSize,
+      replyTo,
+    );
     // Усі профілі чату, не лише авторів останніх повідомлень: інакше «що
     // думаєш про Олю?» приходить без Олі, щойно вона хвилину помовчала.
     const profiles = collectChatProfiles(deps.regularsStore, chatId, deps.botUserId);
@@ -484,6 +489,7 @@ export async function invokeLlmReply(
           ? { adaptation: { text: adaptation.text, version: adaptation.version } }
           : {}),
         cacheTtl: deps.cacheTtl,
+        recentStableCount,
       },
     );
 

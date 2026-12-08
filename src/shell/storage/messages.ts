@@ -203,28 +203,58 @@ export function getRecentMessages(
 /**
  * Якорене вікно історії для кешування. Звичайне «останні N» зсувається на
  * одне повідомлення щоразу, тож його префікс ніколи не збігається з кешем.
- * Тут початок вікна рухається кроками по step (за msg_id): між кроками блок
- * стабільний, і його можна кешувати. Розмір — від step до 2*step повідомлень.
+ * Тут початок вікна рухається кроками по step (за msg_id). Розмір — від step
+ * до 2*step повідомлень.
+ *
+ * Стабільний лише префікс вікна: завершений відрізок (anchor, anchor+step],
+ * який не змінюється, поки max msg_id не перейде наступну межу кроку. Новіші
+ * повідомлення дописуються в хвіст з кожною реплікою в чаті, тож кешувати їх
+ * разом із префіксом марно: блок змінювався б щоразу й платив би за запис
+ * кешу на кожному виклику. stableCount — скільки перших рядків належать до
+ * стабільного префікса; решту треба віддавати моделі без cache_control.
+ *
  * Якщо в id є дірки і повідомлень у вікні менше за step — беремо звичайні
- * останні step, щоб не втрачати контекст заради кешу.
+ * останні step, щоб не втрачати контекст заради кешу; тоді стабільного
+ * префікса немає (stableCount 0).
  */
-export function getAnchoredRecentMessages(
+export type AnchoredWindow = {
+  rows: RecentMessageRow[];
+  stableCount: number;
+};
+
+export function getAnchoredRecentWindow(
   db: Db,
   chatId: number,
   step: number,
   excludeMsgId?: number,
-): RecentMessageRow[] {
+): AnchoredWindow {
   const maxRow = db
     .prepare(
       `SELECT MAX(msg_id) as max_id FROM messages
        WHERE chat_id = ? AND msg_id != ? AND (text != '' OR photo_file_id IS NOT NULL)`,
     )
     .get(chatId, excludeMsgId ?? 0) as { max_id: number | null };
-  if (maxRow.max_id === null) return [];
+  if (maxRow.max_id === null) return { rows: [], stableCount: 0 };
   const anchor = Math.floor(maxRow.max_id / step) * step - step;
   const rows = getRecentMessages(db, chatId, step * 2, excludeMsgId, anchor);
-  if (rows.length >= step) return rows;
-  return getRecentMessages(db, chatId, step, excludeMsgId);
+  if (rows.length >= step) {
+    const stableEnd = anchor + step;
+    let stableCount = 0;
+    while (stableCount < rows.length && (rows[stableCount]?.msgId ?? Infinity) <= stableEnd) {
+      stableCount++;
+    }
+    return { rows, stableCount };
+  }
+  return { rows: getRecentMessages(db, chatId, step, excludeMsgId), stableCount: 0 };
+}
+
+export function getAnchoredRecentMessages(
+  db: Db,
+  chatId: number,
+  step: number,
+  excludeMsgId?: number,
+): RecentMessageRow[] {
+  return getAnchoredRecentWindow(db, chatId, step, excludeMsgId).rows;
 }
 
 // Повнотекстовий пошук («Кицюня, пригадай …»).

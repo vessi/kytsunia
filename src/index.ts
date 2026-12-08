@@ -229,6 +229,8 @@ const invokeDigestDeps: InvokeDigestDeps = {
   chatSettings,
   regularsStore,
   botUserId,
+  botName,
+  appendMessage,
   photoDescriptions: photoDescriptionStore,
   digestStore,
   reuseWindowMs: config.KYTSUNIA_DIGEST_REUSE_HOURS * 3600_000,
@@ -398,7 +400,16 @@ bot.on("message", async (ctx) => {
     ]),
   };
 
-  const actions = match(input, state);
+  let actions: ReturnType<typeof match>;
+  try {
+    actions = match(input, state);
+  } catch (err) {
+    log.error(
+      { err: err instanceof Error ? err.message : err, chatId: input.chatId },
+      "match failed",
+    );
+    return;
+  }
   if (actions && actions.length > 0) {
     log.debug({ actions: actions.map((a) => a.kind) }, "actions produced");
     try {

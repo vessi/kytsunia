@@ -6,7 +6,11 @@ import type { Db } from "../storage/db.js";
 import type { DigestRecord, DigestStore } from "../storage/digests.js";
 import type { InstructionStore } from "../storage/instructions.js";
 import type { LlmCallStore } from "../storage/llm-calls.js";
-import { getRecentMessages, type RecentMessageRow } from "../storage/messages.js";
+import {
+  getRecentMessages,
+  type MessageAppender,
+  type RecentMessageRow,
+} from "../storage/messages.js";
 import type { RegularsStore } from "../storage/regulars.js";
 import { messageLink } from "../tg-links.js";
 import { formatKyivDate, formatKyivTime } from "../time.js";
@@ -48,6 +52,9 @@ export type InvokeDigestDeps = {
   // Профілі постійних учасників: дайджест знає, хто є хто.
   regularsStore: RegularsStore;
   botUserId?: number;
+  botName?: string;
+  // Запис у messages: замість тексту дайджесту — коротка позначка (див. нижче).
+  appendMessage?: MessageAppender;
   // Кешовані описи фото для транскрипту; нових не генерує.
   photoDescriptions?: { get: (uniqueId: string) => string | null };
   // Повторні дайджести: посилання замість повтору, продовження замість переказу.
@@ -317,10 +324,12 @@ export async function invokeDigest(
     // Telegram на порожньому повідомленні впаде, тож підстраховуємось.
     const text = reply.text.trim() || "Не склалось у дайджест, спробуй ще раз.";
 
-    // Дайджест НЕ зберігаємо в messages, на відміну від звичайних відповідей:
-    // це кілька тисяч символів, які б витіснили половину recent-контексту
-    // наступних реплаїв (і потрапили б у наступний же дайджест). Зате
-    // пишемо в digests — для посилань і продовжень.
+    // Текст дайджесту НЕ зберігаємо в messages, на відміну від звичайних
+    // відповідей: це кілька тисяч символів, які б витіснили половину
+    // recent-контексту наступних реплаїв (і потрапили б у наступний же
+    // дайджест). Повний текст іде в digests — для посилань і продовжень, а в
+    // messages лише коротка позначка на кожен шматок: так ланцюжок відповідей
+    // «дайджест → людина → Кицюня» не рветься, а еволюція бачить, що він був.
     const outgoing = previous && prevLink ? `${text}\n\nПопередній дайджест: ${prevLink}` : text;
     const sent = await replyInChunks(
       ctx,
@@ -328,6 +337,11 @@ export async function invokeDigest(
       replyTo,
       prevLink ? { link_preview_options: { is_disabled: true } } : {},
     );
+    persistDigestMarkers(deps, sent, {
+      chatId,
+      count: rows.length,
+      replyTo: { messageId: replyTo, authorId: userId, authorName: userName },
+    });
     const firstSent = sent[0];
     if (firstSent) {
       const record: DigestRecord = {
@@ -348,5 +362,37 @@ export async function invokeDigest(
     await ctx.reply("Щось не вийшло, спробуй пізніше.", { reply_to_message_id: replyTo });
   } finally {
     stopTyping();
+  }
+}
+
+/** Позначки дайджесту в messages: по рядку на кожен надісланий шматок. */
+function persistDigestMarkers(
+  deps: InvokeDigestDeps,
+  sent: ReadonlyArray<{ message_id: number; date: number }>,
+  meta: {
+    chatId: number;
+    count: number;
+    replyTo: { messageId: number; authorId: number; authorName: string };
+  },
+): void {
+  if (!deps.appendMessage || deps.botUserId === undefined) return;
+  try {
+    for (const [i, msg] of sent.entries()) {
+      deps.appendMessage({
+        chatId: meta.chatId,
+        messageId: msg.message_id,
+        ts: msg.date * 1000,
+        senderId: deps.botUserId,
+        senderName: deps.botName ?? "Кицюня",
+        text: i === 0 ? `[дайджест за ${meta.count} повідомлень]` : "[дайджест, продовження]",
+        kind: "text",
+        replyTo: meta.replyTo,
+      });
+    }
+  } catch (err) {
+    deps.log.warn(
+      { err: err instanceof Error ? err.message : err },
+      "failed to persist digest markers",
+    );
   }
 }

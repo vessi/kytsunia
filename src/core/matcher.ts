@@ -18,7 +18,10 @@ export function match(input: MessageInput, state: State): Action[] | null {
 
   for (const rule of fixedRules) {
     const m = rule.pattern.exec(input.text);
-    if (m) return rule.produce(input, m, state);
+    if (!m) continue;
+    // null — команда не для цього автора: шукаємо далі, аж до моделі.
+    const actions = rule.produce(input, m, state);
+    if (actions) return actions;
   }
 
   const dyn = matchDynamic(input, state);

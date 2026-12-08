@@ -63,3 +63,29 @@ describe("match: ignored users", () => {
     ]);
   });
 });
+
+describe("match: commands vs the model", () => {
+  it("sends a thank-you with an exclamation mark to the model, not a reaction", () => {
+    expect(match(input({ text: "дякую, Кицюня!" }), state())).toEqual([
+      { kind: "invoke_llm_reply", replyTo: 1 },
+    ]);
+    expect(match(input({ text: "Кицюня!" }), state())).toEqual([{ kind: "react", emoji: "🤔" }]);
+  });
+
+  it("lets a non-admin admin-command phrase reach the model", () => {
+    const s = state({ policy: { botUserId: 9999, adminUserId: 1 } });
+    expect(match(input({ text: "Кицюня, пробач" }), s)).toEqual([
+      { kind: "invoke_llm_reply", replyTo: 1 },
+    ]);
+    expect(match(input({ text: "Кицюня, модель у тебе дивна" }), s)).toEqual([
+      { kind: "invoke_llm_reply", replyTo: 1 },
+    ]);
+  });
+
+  it("survives a broken dynamic rule", () => {
+    const s = state({ dynamic: [{ pattern: "(кіт.гіф", type: "gif", fileId: "f" }] });
+    expect(match(input({ text: "Кицюня, привіт" }), s)).toEqual([
+      { kind: "invoke_llm_reply", replyTo: 1 },
+    ]);
+  });
+});

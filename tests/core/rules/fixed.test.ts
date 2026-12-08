@@ -54,6 +54,12 @@ describe("fixedRules: address_react", () => {
     expect(rule.pattern.test("Кицюня")).toBe(false);
   });
 
+  it("matches only the bare name as the whole message", () => {
+    expect(rule.pattern.test("  Кицюня!!  ")).toBe(true);
+    expect(rule.pattern.test("дякую, Кицюня!")).toBe(false);
+    expect(rule.pattern.test("Кицюня! Як справи?")).toBe(false);
+  });
+
   it("produces react action", () => {
     const input = buildInput({ text: "Кицюня!" });
     const m = rule.pattern.exec(input.text);
@@ -189,7 +195,7 @@ describe("fixedRules: mention_chance", () => {
   });
 
   it("ignores non-admins and unrelated phrases", () => {
-    expect(run("Кицюня, реакція 30", 999)).toEqual([]);
+    expect(run("Кицюня, реакція 30", 999)).toBeNull();
     expect(run("Кицюня, реакція на це дивна")).toBeNull();
   });
 });
@@ -207,7 +213,7 @@ describe("fixedRules: leave_chat", () => {
       expect(byId.produce(input, m, admin)).toEqual([
         { kind: "leave_chat", chatId: -100123, replyTo: 100, replyChatId: 100 },
       ]);
-      expect(byId.produce({ ...input, senderId: 999 }, m, admin)).toEqual([]);
+      expect(byId.produce({ ...input, senderId: 999 }, m, admin)).toBeNull();
     }
   });
 
@@ -220,7 +226,7 @@ describe("fixedRules: leave_chat", () => {
         expect(here.produce(input, m, admin)).toEqual([
           { kind: "leave_chat", chatId: -5, replyTo: 100, replyChatId: -5 },
         ]);
-        expect(here.produce({ ...input, senderId: 999 }, m, admin)).toEqual([]);
+        expect(here.produce({ ...input, senderId: 999 }, m, admin)).toBeNull();
       }
     }
   });
@@ -250,14 +256,14 @@ describe("fixedRules: say_in_chat", () => {
     }
   });
 
-  it("silently ignores non-admin sender", () => {
+  it("falls through to the model for a non-admin sender", () => {
     const input = buildInput({
       text: "Кицюня, скажи в -100123 привіт",
       senderId: 999,
     });
     const m = rule.pattern.exec(input.text);
     if (m) {
-      expect(rule.produce(input, m, buildState({ policy: { adminUserId: 100 } }))).toEqual([]);
+      expect(rule.produce(input, m, buildState({ policy: { adminUserId: 100 } }))).toBeNull();
     }
   });
 
@@ -268,7 +274,7 @@ describe("fixedRules: say_in_chat", () => {
     });
     const m = rule.pattern.exec(input.text);
     if (m) {
-      expect(rule.produce(input, m, buildState({ policy: {} }))).toEqual([]);
+      expect(rule.produce(input, m, buildState({ policy: {} }))).toBeNull();
     }
   });
 
@@ -300,7 +306,7 @@ describe("fixedRules: list_all", () => {
         }),
       );
       expect(result).toHaveLength(1);
-      const action = result[0];
+      const action = result?.[0];
       expect(action?.kind).toBe("reply_text");
       if (action?.kind === "reply_text") {
         expect(action.text).toContain("ицюн");
@@ -399,7 +405,7 @@ describe("fixedRules: list_gifs", () => {
     const m = rule.pattern.exec(input.text);
     if (m) {
       const result = rule.produce(input, m, state);
-      const action = result[0];
+      const action = result?.[0];
       if (action?.kind === "reply_text") {
         expect(action.text).toBe("test\nanother");
       }
@@ -586,7 +592,7 @@ describe("fixedRules: web_search", () => {
   });
 
   it("keeps a multiline query whole", () => {
-    expect(produce("Кицюня, пошукай\nрецепт борщу\nбез буряка")[0]).toMatchObject({
+    expect(produce("Кицюня, пошукай\nрецепт борщу\nбез буряка")?.[0]).toMatchObject({
       query: "рецепт борщу\nбез буряка",
     });
   });
@@ -599,7 +605,7 @@ describe("fixedRules: web_search", () => {
 
   it("prefers the typed query over the replied message", () => {
     expect(
-      produce("Кицюня, пошукай курс євро", { replyTo: replyTo("курс долара") })[0],
+      produce("Кицюня, пошукай курс євро", { replyTo: replyTo("курс долара") })?.[0],
     ).toMatchObject({ query: "курс євро" });
   });
 
@@ -733,12 +739,12 @@ describe("fixedRules: usage_report", () => {
     }
   });
 
-  it("is silently ignored for non-admins", () => {
+  it("falls through to the model for non-admins", () => {
     const input = buildInput({ text: "Кицюня, звіт", senderId: 301 });
     const m = rule.pattern.exec(input.text);
     if (!m) throw new Error("no match");
-    expect(rule.produce(input, m, admin)).toEqual([]);
-    expect(rule.produce(input, m, buildState())).toEqual([]);
+    expect(rule.produce(input, m, admin)).toBeNull();
+    expect(rule.produce(input, m, buildState())).toBeNull();
   });
 
   it("does not match words that merely start with звіт", () => {
@@ -800,12 +806,12 @@ describe("fixedRules: special_instruction_add", () => {
     ]);
   });
 
-  it("is silently ignored for non-admins", () => {
+  it("falls through to the model for non-admins", () => {
     const input = buildInput({ text: "Кицюня, спеціальна інструкція: щось", senderId: 301 });
     const m = rule.pattern.exec(input.text);
     if (!m) throw new Error("no match");
-    expect(rule.produce(input, m, admin)).toEqual([]);
-    expect(rule.produce(input, m, buildState())).toEqual([]);
+    expect(rule.produce(input, m, admin)).toBeNull();
+    expect(rule.produce(input, m, buildState())).toBeNull();
   });
 
   it("does not match the plural list command", () => {
@@ -827,11 +833,11 @@ describe("fixedRules: special_instructions_list", () => {
     }
   });
 
-  it("is silently ignored for non-admins", () => {
+  it("falls through to the model for non-admins", () => {
     const input = buildInput({ text: "Кицюня, спеціальні інструкції", senderId: 301 });
     const m = rule.pattern.exec(input.text);
     if (!m) throw new Error("no match");
-    expect(rule.produce(input, m, admin)).toEqual([]);
+    expect(rule.produce(input, m, admin)).toBeNull();
   });
 });
 
@@ -849,11 +855,11 @@ describe("fixedRules: special_instruction_remove", () => {
     }
   });
 
-  it("is silently ignored for non-admins", () => {
+  it("falls through to the model for non-admins", () => {
     const input = buildInput({ text: "Кицюня, забудь інструкцію 12", senderId: 301 });
     const m = rule.pattern.exec(input.text);
     if (!m) throw new Error("no match");
-    expect(rule.produce(input, m, admin)).toEqual([]);
+    expect(rule.produce(input, m, admin)).toBeNull();
   });
 
   it("does not steal «забудь мене» or «забудь x.гіф»", () => {
@@ -894,12 +900,12 @@ describe("fixedRules: chat_model", () => {
     }
   });
 
-  it("is silently ignored for non-admins", () => {
+  it("falls through to the model for non-admins", () => {
     const input = buildInput({ text: "Кицюня, модель opus", senderId: 301 });
     const m = rule.pattern.exec(input.text);
     if (!m) throw new Error("no match");
-    expect(rule.produce(input, m, admin)).toEqual([]);
-    expect(rule.produce(input, m, buildState())).toEqual([]);
+    expect(rule.produce(input, m, admin)).toBeNull();
+    expect(rule.produce(input, m, buildState())).toBeNull();
   });
 
   it("does not match words that merely start with модель", () => {
@@ -964,7 +970,7 @@ describe("fixedRules: evolution commands", () => {
     expect(runAll("Кицюня, еволюція")?.name).toBe("evolution");
   });
 
-  it("is silently ignored for non-admins", () => {
+  it("falls through to the model for non-admins", () => {
     const user = buildState({ policy: { adminUserId: 999 } });
     for (const text of [
       "Кицюня, еволюціонуй",
@@ -972,7 +978,7 @@ describe("fixedRules: evolution commands", () => {
       "Кицюня, не еволюціонуй",
       "Кицюня, еволюція скинь",
     ]) {
-      expect(runAll(text, user)?.actions).toEqual([]);
+      expect(runAll(text, user)?.actions).toBeNull();
     }
   });
 });
@@ -1017,8 +1023,8 @@ describe("fixedRules: chat_persona", () => {
     }
   });
 
-  it("is silently ignored for non-admins", () => {
-    expect(run({ text: "Кицюня, персона скинь", senderId: 301 })).toEqual([]);
+  it("falls through to the model for non-admins", () => {
+    expect(run({ text: "Кицюня, персона скинь", senderId: 301 })).toBeNull();
   });
 
   it("does not match words that merely start with персона", () => {
@@ -1061,11 +1067,11 @@ describe("fixedRules: digest_max", () => {
     expect(run("Кицюня, ліміт дайджесту скинь")).toEqual([{ kind: "reset_digest_max", ...base }]);
   });
 
-  it("is silently ignored for non-admins", () => {
+  it("falls through to the model for non-admins", () => {
     const input = buildInput({ text: "Кицюня, ліміт дайджесту 200", senderId: 301 });
     const m = rule.pattern.exec(input.text);
     if (!m) throw new Error("no match");
-    expect(rule.produce(input, m, admin)).toEqual([]);
+    expect(rule.produce(input, m, admin)).toBeNull();
   });
 
   it("does not collide with the digest command itself", () => {
@@ -1094,11 +1100,11 @@ describe("fixedRules: digest_model", () => {
     ]);
   });
 
-  it("is silently ignored for non-admins", () => {
+  it("falls through to the model for non-admins", () => {
     const input = buildInput({ text: "Кицюня, модель дайджесту haiku", senderId: 301 });
     const m = rule.pattern.exec(input.text);
     if (!m) throw new Error("no match");
-    expect(rule.produce(input, m, admin)).toEqual([]);
+    expect(rule.produce(input, m, admin)).toBeNull();
   });
 
   it("wins over chat_model in rule order", () => {
@@ -1134,8 +1140,8 @@ describe("fixedRules: refresh_profiles", () => {
     ]);
   });
 
-  it("is silently ignored for everyone else", () => {
-    expect(run("Кицюня, онови профілі", 301, withChatAdmins)).toEqual([]);
+  it("falls through to the model for everyone else", () => {
+    expect(run("Кицюня, онови профілі", 301, withChatAdmins)).toBeNull();
   });
 });
 
@@ -1200,13 +1206,13 @@ describe("fixedRules: ignore_user / unignore_user / list_ignored", () => {
     ]);
   });
 
-  it("a plain chat admin and a regular member get nothing", () => {
+  it("a plain chat admin and a regular member fall through to the model", () => {
     for (const senderId of [600, 42]) {
-      expect(run("ignore_user", { text: "Кицюня, ігноруй", senderId, replyTo: troll })).toEqual([]);
+      expect(run("ignore_user", { text: "Кицюня, ігноруй", senderId, replyTo: troll })).toBeNull();
       expect(
         run("unignore_user", { text: "Кицюня, не ігноруй", senderId, replyTo: troll }),
-      ).toEqual([]);
-      expect(run("list_ignored", { text: "Кицюня, кого ігноруєш?", senderId })).toEqual([]);
+      ).toBeNull();
+      expect(run("list_ignored", { text: "Кицюня, кого ігноруєш?", senderId })).toBeNull();
     }
   });
 
@@ -1282,11 +1288,11 @@ describe("fixedRules: describe_chats", () => {
     }
   });
 
-  it("is silently ignored for non-admins", () => {
+  it("falls through to the model for non-admins", () => {
     const input = buildInput({ text: "Кицюня, опиши всі чати", senderId: 301 });
     const m = rule.pattern.exec(input.text);
     if (!m) throw new Error("no match");
-    expect(rule.produce(input, m, admin)).toEqual([]);
+    expect(rule.produce(input, m, admin)).toBeNull();
   });
 });
 
@@ -1310,8 +1316,8 @@ describe("fixedRules: chime_in", () => {
     expect(run("Кицюня, влазиш?")).toEqual([{ kind: "show_chime_in", ...base }]);
   });
 
-  it("is silently ignored for non-admins", () => {
-    expect(run("Кицюня, влазь", 301)).toEqual([]);
+  it("falls through to the model for non-admins", () => {
+    expect(run("Кицюня, влазь", 301)).toBeNull();
   });
 });
 
@@ -1330,7 +1336,7 @@ describe("fixedRules: list_abuse / forgive_abuse", () => {
     expect(run("list_abuse", { text: "Кицюня, хто абʼюзить?" })).toEqual([
       { kind: "list_abuse", replyTo: 100 },
     ]);
-    expect(run("list_abuse", { text: "Кицюня, хто аб'юзить", senderId: 301 })).toEqual([]);
+    expect(run("list_abuse", { text: "Кицюня, хто аб'юзить", senderId: 301 })).toBeNull();
   });
 
   it("forgives the author of the replied-to message, owner only", () => {
@@ -1341,9 +1347,10 @@ describe("fixedRules: list_abuse / forgive_abuse", () => {
     expect(run("forgive_abuse", { text: "Кицюня, пробач" })).toEqual([
       { kind: "reply_text", text: "Кого?", replyTo: 100 },
     ]);
-    expect(run("forgive_abuse", { text: "Кицюня, пробач", senderId: 301, replyTo: reply })).toEqual(
-      [],
-    );
+    // Не-адмін: «пробач» іде моделі як звичайне звернення.
+    expect(
+      run("forgive_abuse", { text: "Кицюня, пробач", senderId: 301, replyTo: reply }),
+    ).toBeNull();
   });
 });
 
@@ -1385,8 +1392,39 @@ describe("fixedRules: announce / set_announce", () => {
     ]);
   });
 
-  it("is silently ignored for non-admins", () => {
-    expect(run("announce", { text: "Кицюня, оголоси: x", senderId: 301 })).toEqual([]);
-    expect(run("set_announce", { text: "Кицюня, без оголошень", senderId: 301 })).toEqual([]);
+  it("falls through to the model for non-admins", () => {
+    expect(run("announce", { text: "Кицюня, оголоси: x", senderId: 301 })).toBeNull();
+    expect(run("set_announce", { text: "Кицюня, без оголошень", senderId: 301 })).toBeNull();
+  });
+});
+
+describe("fixedRules: register names with regex characters", () => {
+  it("refuses a gif name that would break the dynamic regex", () => {
+    const rule = findRule("register_gif");
+    const text = "Кицюня, запиши як (кіт.гіф";
+    const input = buildInput({
+      text,
+      replyTo: { messageId: 5, authorId: 1, authorName: "x", animationFileId: "GIF" },
+    });
+    const m = rule.pattern.exec(text);
+    if (!m) throw new Error("no match");
+    const result = rule.produce(input, m, buildState());
+    expect(result).toHaveLength(1);
+    expect(result?.[0]?.kind).toBe("reply_text");
+  });
+
+  it("still registers a plain name with a dot", () => {
+    const rule = findRule("register_sticker");
+    const text = "Кицюня, запиши як кіт.руда.стікер";
+    const input = buildInput({
+      text,
+      replyTo: { messageId: 5, authorId: 1, authorName: "x", stickerFileId: "ST" },
+    });
+    const m = rule.pattern.exec(text);
+    if (!m) throw new Error("no match");
+    expect(rule.produce(input, m, buildState())?.[0]).toMatchObject({
+      kind: "register_dynamic_rule",
+      spec: { pattern: "кіт.руда.стікер", type: "sticker", fileId: "ST" },
+    });
   });
 });

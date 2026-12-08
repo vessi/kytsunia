@@ -46,6 +46,43 @@ describe("buildLlmRequest", () => {
     expect(req.system[1]?.cache_control).toBeUndefined();
   });
 
+  it("caches only the stable prefix of the history", () => {
+    const req = buildLlmRequest(
+      { senderName: "Andriy", text: "привіт" },
+      [
+        { senderName: "Olha", text: "старе1" },
+        { senderName: "Olha", text: "старе2" },
+        { senderName: "Petro", text: "нове" },
+      ],
+      "PERSONA",
+      [],
+      [],
+      0,
+      { cacheTtl: "1h", recentStableCount: 2 },
+    );
+    expect(req.system[1]?.text).toContain("старе2");
+    expect(req.system[1]?.text).not.toContain("нове");
+    expect(req.system[1]?.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+    expect(req.system[2]?.cache_control).toBeUndefined();
+    expect(req.system[2]?.text.startsWith("Petro: нове")).toBe(true);
+    expect(req.system[2]?.text).toContain("Зараз");
+  });
+
+  it("keeps the history header when nothing is stable", () => {
+    const req = buildLlmRequest(
+      { senderName: "Andriy", text: "привіт" },
+      [{ senderName: "Petro", text: "нове" }],
+      "PERSONA",
+      [],
+      [],
+      undefined,
+      { recentStableCount: 0 },
+    );
+    expect(req.system).toHaveLength(2);
+    expect(req.system[1]?.cache_control).toBeUndefined();
+    expect(req.system[1]?.text).toContain("Контекст останніх повідомлень");
+  });
+
   it("puts admin instructions into the chat block together with the profiles", () => {
     const req = buildLlmRequest(
       { senderName: "Andriy", text: "привіт" },

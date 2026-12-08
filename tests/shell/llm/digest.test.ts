@@ -284,6 +284,28 @@ describe("invokeDigest", () => {
     );
   });
 
+  it("persists a short marker for the sent digest, not its text", async () => {
+    const { ctx } = makeCtx();
+    seed(10);
+    const appendMessage = vi.fn();
+    const deps = makeDeps({
+      llmClient: makeFakeLlm().client,
+      botUserId: 42,
+      botName: "Кицюня",
+      appendMessage,
+    });
+    await invokeDigest(ctx, 999, undefined, deps);
+    expect(appendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: 1,
+        messageId: 12345,
+        senderId: 42,
+        text: "[дайджест за 10 повідомлень]",
+        replyTo: { messageId: 999, authorId: 7, authorName: "Andriy" },
+      }),
+    );
+  });
+
   it("hands every profile of the chat to the model", async () => {
     const { ctx } = makeCtx();
     const llm = makeFakeLlm();

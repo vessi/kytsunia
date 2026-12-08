@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MessageInput } from "../../../src/core/types.js";
 import {
   getAnchoredRecentMessages,
+  getAnchoredRecentWindow,
   getRecentMessages,
   makeMessageAppender,
   makeMessageEditor,
@@ -239,5 +240,21 @@ describe("getAnchoredRecentMessages", () => {
 
   it("returns nothing for an empty chat", () => {
     expect(getAnchoredRecentMessages(db, 1, 10)).toEqual([]);
+  });
+
+  it("marks only the completed step as the stable prefix", () => {
+    for (let id = 1; id <= 57; id++) append(msg({ messageId: id, text: `m${id}` }));
+    // anchor 40: стабільний відрізок 41..50, хвіст 51..57 росте з кожним повідомленням.
+    const at57 = getAnchoredRecentWindow(db, 1, 10, 58);
+    expect(at57.stableCount).toBe(10);
+    append(msg({ messageId: 58, text: "m58" }));
+    const at58 = getAnchoredRecentWindow(db, 1, 10, 59);
+    expect(at58.stableCount).toBe(10);
+    expect(at58.rows.slice(0, 10)).toEqual(at57.rows.slice(0, 10));
+  });
+
+  it("has no stable prefix in the gap fallback", () => {
+    for (let id = 5; id <= 100; id += 5) append(msg({ messageId: id, text: `m${id}` }));
+    expect(getAnchoredRecentWindow(db, 1, 10, 100).stableCount).toBe(0);
   });
 });
