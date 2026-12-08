@@ -323,7 +323,8 @@ log.info(
 
 const chatAdminsCache = makeChatAdminsCache(bot.api, log);
 // Команди, для яких треба знати адмінів чату. Груба перевірка, точну робить core.
-const CHAT_ADMIN_COMMAND_RE = /(К|к)ицюн(я|ю), (не ігноруй|ігноруй|кого ігноруєш|онови профілі)/;
+const CHAT_ADMIN_COMMAND_RE =
+  /(К|к)ицюн(я|ю|е|і), (не ігноруй|ігноруй|кого ігноруєш|онови профілі|забудь .+\.(гіф|стікер))/i;
 
 bot.on("message", async (ctx) => {
   const input = toMessageInput(ctx);

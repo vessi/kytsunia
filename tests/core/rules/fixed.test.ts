@@ -359,7 +359,7 @@ describe("fixedRules: forget_gif", () => {
     const input = buildInput({ text: "Кицюня, забудь test.гіф", messageId: 99 });
     const m = rule.pattern.exec(input.text);
     if (m) {
-      expect(rule.produce(input, m, buildState())).toEqual([
+      expect(rule.produce(input, m, buildState({ policy: { adminUserId: 300 } }))).toEqual([
         { kind: "reply_text", text: "Такого правила немає", replyTo: 99 },
       ]);
     }
@@ -369,6 +369,7 @@ describe("fixedRules: forget_gif", () => {
     const input = buildInput({ text: "Кицюня, забудь test.гіф", messageId: 99 });
     const state = buildState({
       dynamic: [{ pattern: "test.гіф", type: "gif", fileId: "X" }],
+      policy: { adminUserId: 300 },
     });
     const m = rule.pattern.exec(input.text);
     if (m) {
@@ -376,6 +377,36 @@ describe("fixedRules: forget_gif", () => {
         { kind: "forget_dynamic_rule", pattern: "test.гіф" },
         { kind: "reply_text", text: "Забула", replyTo: 99 },
       ]);
+    }
+  });
+
+  it("lets a chat moderator forget, but not a plain member or chat admin", () => {
+    const input = buildInput({ text: "Кицюня, забудь test.гіф", messageId: 99 });
+    const m = rule.pattern.exec(input.text);
+    if (!m) throw new Error("no match");
+    const dynamic = [{ pattern: "test.гіф", type: "gif" as const, fileId: "X" }];
+    expect(
+      rule.produce(
+        input,
+        m,
+        buildState({ dynamic, policy: { chatModeratorUserIds: new Set([300]) } }),
+      ),
+    ).toEqual([
+      { kind: "forget_dynamic_rule", pattern: "test.гіф" },
+      { kind: "reply_text", text: "Забула", replyTo: 99 },
+    ]);
+    expect(
+      rule.produce(input, m, buildState({ dynamic, policy: { chatAdminUserIds: new Set([300]) } })),
+    ).toBeNull();
+    expect(rule.produce(input, m, buildState({ dynamic }))).toBeNull();
+  });
+});
+
+describe("fixedRules: name forms and case", () => {
+  it("accepts «Кицюне» / «Кицюні» and capital letters in commands", () => {
+    const rule = findRule("digest");
+    for (const text of ["Кицюне, дайджест", "кицюні, дайджест", "КИЦЮНЯ, ДАЙДЖЕСТ"]) {
+      expect(rule.pattern.test(text), text).toBe(true);
     }
   });
 });

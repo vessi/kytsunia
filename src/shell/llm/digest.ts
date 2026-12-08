@@ -16,6 +16,7 @@ import { messageLink } from "../tg-links.js";
 import { formatKyivDate, formatKyivTime } from "../time.js";
 import type { TypingStarter } from "../typing.js";
 import type { LlmClient, SystemBlock } from "./anthropic.js";
+import { checkLimits } from "./limits.js";
 import { withSpecialInstructions } from "./persona.js";
 import { calculateCost } from "./pricing.js";
 import { collectChatProfiles, type ProfileEntry, renderProfilesBlock } from "./profiles.js";
@@ -254,16 +255,18 @@ export async function invokeDigest(
   // 3. Ліміти. Дайджест важить weight слотів, тому перевіряємо не «чи лишився
   //    хоч один», а «чи лишилось weight» — інакше останній слот дня пішов би
   //    на виклик, що коштує як десяток.
-  const globalStatus = deps.llmCallStore.checkGlobalRate(deps.globalDailyCap);
-  if (deps.globalDailyCap - globalStatus.used < deps.weight) {
+  const limits = checkLimits(deps.llmCallStore, {
+    weight: deps.weight,
+    globalDailyCap: deps.globalDailyCap,
+    user: { userId, defaultDailyLimit: deps.defaultDailyLimit },
+  });
+  if (limits === "global_cap") {
     deps.llmCallStore.record({ ...baseRecord, status: "rate_limited", errorMessage: "global_cap" });
-    deps.log.warn({ chatId, userId, used: globalStatus.used }, "global cap reached for digest");
+    deps.log.warn({ chatId, userId }, "global cap reached for digest");
     await ctx.reply("На сьогодні досить, до завтра.", { reply_to_message_id: replyTo });
     return;
   }
-
-  const userStatus = deps.llmCallStore.checkUserRate(userId, deps.defaultDailyLimit);
-  if (userStatus.limit !== null && userStatus.limit - userStatus.used < deps.weight) {
+  if (limits !== "ok") {
     deps.llmCallStore.record({ ...baseRecord, status: "rate_limited", errorMessage: "user_limit" });
     await ctx.reply(`Дайджест коштує ${deps.weight} звичайних відповідей, а в тебе стільки нема.`, {
       reply_to_message_id: replyTo,

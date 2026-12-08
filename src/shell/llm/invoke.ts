@@ -18,6 +18,7 @@ import type { AbuseGuard } from "./abuse-guard.js";
 import { type CacheTtl, type LlmClient, type ReplySource, webSearchTool } from "./anthropic.js";
 import { buildLlmRequest, type RecentMessage } from "./context.js";
 import type { PhotoDescriber } from "./describe-photo.js";
+import { checkLimits } from "./limits.js";
 import { displayWithHandle } from "./names.js";
 import { calculateCost } from "./pricing.js";
 import { collectChatProfiles } from "./profiles.js";
@@ -290,7 +291,47 @@ export async function invokeLlmReply(
     return;
   }
 
-  // 0. Абʼюз. Перевіряємо до лімітів і до моделі: бан — це відповідь сама по собі.
+  const baseRecord = {
+    ts: deps.now(),
+    chatId,
+    userId,
+    userName,
+    triggerMsgId: replyTo,
+    model,
+    weight,
+  };
+
+  // 1–2. Ліміти: глобальна стеля і людина, з урахуванням ваги.
+  const limits = checkLimits(deps.llmCallStore, {
+    weight,
+    globalDailyCap: deps.globalDailyCap,
+    user: { userId, defaultDailyLimit: deps.defaultDailyLimit },
+  });
+  if (limits === "global_cap") {
+    deps.llmCallStore.record({ ...baseRecord, status: "rate_limited", errorMessage: "global_cap" });
+    deps.log.warn({ chatId, userId }, "global llm cap reached");
+    await ctx.reply("На сьогодні досить, до завтра.", { reply_to_message_id: replyTo });
+    return;
+  }
+  if (limits !== "ok") {
+    deps.llmCallStore.record({ ...baseRecord, status: "rate_limited", errorMessage: "user_limit" });
+    // Слоти ще є, але на пошук не вистачає — кажемо прямо: «замучив» після
+    // пари повідомлень звучало б дивно.
+    if (limits === "user_short") {
+      await ctx.reply(
+        `${recall ? "Пригадування" : factcheck ? "Фактчек" : "Пошук"} коштує ${weight} звичайних відповідей, а в тебе стільки нема.`,
+        { reply_to_message_id: replyTo },
+      );
+      return;
+    }
+    const idx = Math.floor(deps.rng() * RATE_LIMIT_REPLIES.length);
+    const message = RATE_LIMIT_REPLIES[idx] ?? "На сьогодні все.";
+    await ctx.reply(message, { reply_to_message_id: replyTo });
+    return;
+  }
+
+  // 3. Абʼюз. Після лімітів (класифікатор теж платний, а відмову за лімітом
+  //    людина вже отримала) і до моделі: бан — це відповідь сама по собі.
   //    Класифікатору даємо гілку й кілька останніх рядків: без них він не
   //    відрізняє «тебе» до Кицюні від «тебе» до співрозмовника в треді.
   const abuseReply = ctx.message?.reply_to_message;
@@ -313,49 +354,10 @@ export async function invokeLlmReply(
   });
   if (verdict === "banned") return;
 
-  const baseRecord = {
-    ts: Date.now(),
-    chatId,
-    userId,
-    userName,
-    triggerMsgId: replyTo,
-    model,
-    weight,
-  };
-
-  // 1. Global cap. Перевіряємо запас на weight слотів, а не «чи лишився хоч один».
-  const globalStatus = deps.llmCallStore.checkGlobalRate(deps.globalDailyCap);
-  if (!globalStatus.allowed || globalStatus.cap - globalStatus.used < weight) {
-    deps.llmCallStore.record({ ...baseRecord, status: "rate_limited", errorMessage: "global_cap" });
-    deps.log.warn({ chatId, userId, used: globalStatus.used }, "global llm cap reached");
-    await ctx.reply("На сьогодні досить, до завтра.", { reply_to_message_id: replyTo });
-    return;
-  }
-
-  // 2. User rate
-  const userStatus = deps.llmCallStore.checkUserRate(userId, deps.defaultDailyLimit);
-  const userShort = userStatus.limit !== null && userStatus.limit - userStatus.used < weight;
-  if (!userStatus.allowed || userShort) {
-    deps.llmCallStore.record({ ...baseRecord, status: "rate_limited", errorMessage: "user_limit" });
-    // Слоти ще є, але на пошук не вистачає — кажемо прямо: «замучив» після
-    // пари повідомлень звучало б дивно.
-    if (userStatus.allowed) {
-      await ctx.reply(
-        `${recall ? "Пригадування" : "Пошук"} коштує ${weight} звичайних відповідей, а в тебе стільки нема.`,
-        { reply_to_message_id: replyTo },
-      );
-      return;
-    }
-    const idx = Math.floor(deps.rng() * RATE_LIMIT_REPLIES.length);
-    const message = RATE_LIMIT_REPLIES[idx] ?? "На сьогодні все.";
-    await ctx.reply(message, { reply_to_message_id: replyTo });
-    return;
-  }
-
   // «Друкує…» вмикаємо, коли вже ясно, що кличемо модель (ліміти пройдено).
   const stopTyping = deps.startTyping(ctx);
   try {
-    // 3. Vision: debounce, якщо є альбом, щоб сіблінги встигли в DB.
+    // 4. Vision: debounce, якщо є альбом, щоб сіблінги встигли в DB.
     const triggerMediaGroupId = ctx.message?.media_group_id;
     const replyMediaGroupId = ctx.message?.reply_to_message?.media_group_id;
     const hasAlbum = Boolean(triggerMediaGroupId || replyMediaGroupId);
@@ -367,7 +369,7 @@ export async function invokeLlmReply(
       await deps.sleep(deps.albumDebounceMs);
     }
 
-    // 4. Зібрати recent context (логічні повідомлення з альбомами вже згрупованими).
+    // 5. Зібрати recent context (логічні повідомлення з альбомами вже згрупованими).
     // Якорене вікно: від recentContextSize до 2x повідомлень, стабільне між
     // кроками, щоб блок історії читався з кешу.
     const { rows: recentRows, stableCount: recentStableCount } = getAnchoredRecentWindow(
@@ -394,7 +396,7 @@ export async function invokeLlmReply(
         )
       : [];
 
-    // 5. Зібрати фото — ТІЛЬКИ ті, на які явно посилаємось:
+    // 6. Зібрати фото — ТІЛЬКИ ті, на які явно посилаємось:
     //    - trigger (поточне фото або альбом)
     //    - reply chain (reply_to_message → ... → знайдене фото)
     //    Фото з історії живими не йдуть ніколи: тільки текстовим описом у
@@ -421,10 +423,10 @@ export async function invokeLlmReply(
     // Total cap: trigger > reply chain.
     const allRefs = [...triggerPhotoRefs, ...replyPhotoRefs].slice(0, deps.maxPhotosTotal);
 
-    // 6. Завантаження байтів (паралельно, толерантно).
+    // 7. Завантаження байтів (паралельно, толерантно).
     const fetched = await fetchPhotosTolerant(allRefs, deps.photoFetcher, deps.log);
 
-    // 7. Всі фото йдуть як attachments поточного повідомлення. Для моделі це
+    // 8. Всі фото йдуть як attachments поточного повідомлення. Для моделі це
     //    «фото, які стосуються цього питання» — і trigger, і reply-target
     //    логічно належать до того, на що користувач зараз дивиться.
     //    Recent історія не несе фото-блоків, тільки текст.
@@ -432,7 +434,7 @@ export async function invokeLlmReply(
       .filter((p): p is FetchedPhoto => p !== null)
       .map((f) => ({ mime: f.mime, base64: f.base64 }));
 
-    // 8. Історія — текстом. Фото в ній замінюємо описами: кешовані безкоштовно,
+    // 9. Історія — текстом. Фото в ній замінюємо описами: кешовані безкоштовно,
     //    нових за одну відповідь не більше describeMaxPerReply, від найновіших.
     //    Фото, які вже йдуть живими (тригер, гілка), описувати не треба.
     const liveUniqueIds = new Set(allRefs.map((p) => p.uniqueId));

@@ -10,6 +10,7 @@ import type { RegularsStore } from "../storage/regulars.js";
 import { formatKyivNow, startOfKyivDay } from "../time.js";
 import type { CacheTtl, LlmClient, SystemBlock } from "./anthropic.js";
 import { renderTranscript } from "./digest.js";
+import { checkLimits } from "./limits.js";
 import { renderAdaptationBlock, renderInstructionsBlock } from "./persona.js";
 import { calculateCost } from "./pricing.js";
 import { collectChatProfiles, renderProfilesBlock } from "./profiles.js";
@@ -99,8 +100,12 @@ export async function invokeChime(ctx: Context, chatId: number, deps: ChimeDeps)
     model,
     weight: 1,
   };
-  const globalStatus = deps.llmCallStore.checkGlobalRate(deps.globalDailyCap);
-  if (!globalStatus.allowed) {
+  if (
+    checkLimits(deps.llmCallStore, {
+      weight: record.weight,
+      globalDailyCap: deps.globalDailyCap,
+    }) !== "ok"
+  ) {
     deps.log.debug({ chatId }, "chime skipped: global cap");
     return false;
   }

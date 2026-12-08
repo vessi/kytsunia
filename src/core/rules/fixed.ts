@@ -46,17 +46,17 @@ export const fixedRules: FixedRule[] = [
     // Лише голе «Кицюня!» як усе повідомлення. «Дякую, Кицюня!» чи «Кицюня!
     // Як справи?» — звернення, їх веде LLM-fallback.
     name: "address_react",
-    pattern: /^\s*(К|к)ицюн(я|ю)!+\s*$/,
+    pattern: /^\s*(К|к)ицюн(я|ю|е|і)!+\s*$/i,
     produce: () => [{ kind: "react", emoji: "🤔" }],
   },
   {
     name: "human_or_computer",
-    pattern: /(К|к)ицюн(я|ю), ти людина чи компʼютер\?/,
+    pattern: /(К|к)ицюн(я|ю|е|і), ти людина чи компʼютер\?/i,
     produce: (input) => [{ kind: "reply_text", text: "Я компʼютер!", replyTo: input.messageId }],
   },
   {
     name: "alerts_map",
-    pattern: /(К|к)ицюн(я|ю), де тривога\??/,
+    pattern: /(К|к)ицюн(я|ю|е|і), де тривога\??/i,
     produce: (input) => [
       {
         kind: "send_photo_url",
@@ -68,7 +68,7 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "discipline",
-    pattern: /(К|к)ицюн(я|ю), виховуй/,
+    pattern: /(К|к)ицюн(я|ю|е|і), виховуй/i,
     produce: (input) => [
       {
         kind: "discipline_with_random_insult",
@@ -78,7 +78,7 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "ack_save",
-    pattern: /(К|к)ицюн(я|ю), запишись!/,
+    pattern: /(К|к)ицюн(я|ю|е|і), запишись!/i,
     produce: (input) => [
       {
         kind: "reply_text",
@@ -89,7 +89,7 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "say_in_chat",
-    pattern: /(К|к)ицюн(я|ю), скажи в (-\d*) (.*)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), скажи в (-\d*) (.*)/i,
     produce: (input, match, state) => {
       // Admin only. Тиха ігнорація для не-адмінів — не розкриваємо існування команди.
       if (state.policy.adminUserId !== input.senderId) return null;
@@ -103,7 +103,7 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "leave_chat_by_id",
-    pattern: /(К|к)ицюн(я|ю), покинь (-\d+)[\s!?.]*$/,
+    pattern: /(К|к)ицюн(я|ю|е|і), покинь (-\d+)[\s!?.]*$/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const chatId = Number.parseInt(match[3] ?? "", 10);
@@ -113,7 +113,7 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "leave_here",
-    pattern: /(К|к)ицюн(я|ю), покинь (?:цей )?чат[\s!?.]*$/,
+    pattern: /(К|к)ицюн(я|ю|е|і), покинь (?:цей )?чат[\s!?.]*$/i,
     produce: (input, _match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       return [
@@ -128,7 +128,7 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "list_all",
-    pattern: /(К|к)ицюн(я|ю), список!/,
+    pattern: /(К|к)ицюн(я|ю|е|і), список!/i,
     produce: (input, _match, state) => {
       const fixedPatterns = fixedRules.map((r) => r.pattern.source);
       const dynamicPatterns = state.dynamic.map((d) => d.pattern);
@@ -138,7 +138,7 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "register_gif",
-    pattern: /(К|к)ицюн(я|ю), запиши як (.+)\.гіф/,
+    pattern: /(К|к)ицюн(я|ю|е|і), запиши як (.+)\.гіф/i,
     produce: (input, match) => {
       const name = match[3];
       const fileId = input.replyTo?.animationFileId;
@@ -152,7 +152,7 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "register_sticker",
-    pattern: /(К|к)ицюн(я|ю), запиши як (.+)\.стікер/,
+    pattern: /(К|к)ицюн(я|ю|е|і), запиши як (.+)\.стікер/i,
     produce: (input, match) => {
       const name = match[3];
       const fileId = input.replyTo?.stickerFileId;
@@ -169,8 +169,11 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "forget_gif",
-    pattern: /(К|к)ицюн(я|ю), забудь (.+)\.гіф/,
+    pattern: /(К|к)ицюн(я|ю|е|і), забудь (.+)\.гіф/i,
     produce: (input, match, state) => {
+      // Правила спільні для всіх чатів: видаляє лише адмін бота чи модератор чату.
+      const role = actorRole(input, state);
+      if (role === "none" || role === "chat_admin") return null;
       const name = match[3];
       if (!name) return [];
       const pattern = `${name}.гіф`;
@@ -186,8 +189,11 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "forget_sticker",
-    pattern: /(К|к)ицюн(я|ю), забудь (.+)\.стікер/,
+    pattern: /(К|к)ицюн(я|ю|е|і), забудь (.+)\.стікер/i,
     produce: (input, match, state) => {
+      // Правила спільні для всіх чатів: видаляє лише адмін бота чи модератор чату.
+      const role = actorRole(input, state);
+      if (role === "none" || role === "chat_admin") return null;
       const name = match[3];
       if (!name) return [];
       const pattern = `${name}.стікер`;
@@ -206,7 +212,7 @@ export const fixedRules: FixedRule[] = [
     // забирали ті правила раніше. Термінатор у класі — бо \b у JS regex
     // ASCII-only і не спрацьовує між кириличними літерами.
     name: "opt_out_profile",
-    pattern: /(К|к)ицюн(я|ю), забудь мене(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), забудь мене(?:[!?.\s,]|$)/i,
     produce: (input) => [
       { kind: "opt_out_profile", userId: input.senderId, replyTo: input.messageId },
     ],
@@ -214,21 +220,21 @@ export const fixedRules: FixedRule[] = [
   {
     // Підтримуємо обидва апострофи: ʼ (правильний) і ' (типовий ASCII).
     name: "opt_in_profile",
-    pattern: /(К|к)ицюн(я|ю), запам(ʼ|')ятай мене(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), запам(ʼ|')ятай мене(?:[!?.\s,]|$)/i,
     produce: (input) => [
       { kind: "opt_in_profile", userId: input.senderId, replyTo: input.messageId },
     ],
   },
   {
     name: "opt_out_status",
-    pattern: /(К|к)ицюн(я|ю), ти мене знаєш\??/,
+    pattern: /(К|к)ицюн(я|ю|е|і), ти мене знаєш\??/i,
     produce: (input) => [
       { kind: "report_opt_out_status", userId: input.senderId, replyTo: input.messageId },
     ],
   },
   {
     name: "list_gifs",
-    pattern: /(К|к)ицюн(я|ю), які знаєш гіфки\?/,
+    pattern: /(К|к)ицюн(я|ю|е|і), які знаєш гіфки\?/i,
     produce: (input, _match, state) => {
       const names = state.dynamic
         .filter((d) => d.type === "gif")
@@ -239,7 +245,7 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "list_stickers",
-    pattern: /(К|к)ицюн(я|ю), які знаєш стікери\?/,
+    pattern: /(К|к)ицюн(я|ю|е|і), які знаєш стікери\?/i,
     produce: (input, _match, state) => {
       const names = state.dynamic
         .filter((d) => d.type === "sticker")
@@ -252,7 +258,7 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, дайджест», «Кицюня, дай дайджест за 300», «Кицюня, дайджест 50».
     // Число опційне — без нього shell підставить дефолт із конфіга.
     name: "digest",
-    pattern: /(К|к)ицюн(я|ю), (?:дай )?дайджест(?:\s+(?:за\s+)?(\d+))?/,
+    pattern: /(К|к)ицюн(я|ю|е|і), (?:дай )?дайджест(?:\s+(?:за\s+)?(\d+))?/i,
     produce: (input, match) => {
       const raw = match[3];
       const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
@@ -270,7 +276,7 @@ export const fixedRules: FixedRule[] = [
     // фото, на яке відповіли. Роздільник після «пошукай» обовʼязковий, щоб не
     // ловити «пошукайте».
     name: "web_search",
-    pattern: /(К|к)ицюн(я|ю), пошукай(?:[\s,:!?.]+([\s\S]*))?$/,
+    pattern: /(К|к)ицюн(я|ю|е|і), пошукай(?:[\s,:!?.]+([\s\S]*))?$/i,
     produce: (input, match) => {
       const typed = match[3]?.trim() ?? "";
       const query = typed || input.replyTo?.text?.trim() || "";
@@ -285,7 +291,7 @@ export const fixedRules: FixedRule[] = [
     // у відповідь на повідомлення чи фото. Той самий конвейєр, що й пошук,
     // інший лише промпт — роль Касандри.
     name: "factcheck",
-    pattern: /(К|к)ицюн(я|ю), фактчек(?:[\s,:!?.]+([\s\S]*))?$/,
+    pattern: /(К|к)ицюн(я|ю|е|і), фактчек(?:[\s,:!?.]+([\s\S]*))?$/i,
     produce: (input, match) => {
       const typed = match[3]?.trim() ?? "";
       const claim = typed || input.replyTo?.text?.trim() || "";
@@ -300,7 +306,7 @@ export const fixedRules: FixedRule[] = [
     // Без тексту — пригадуємо за повідомленням, на яке відповіли. Роздільник
     // після слова обовʼязковий, щоб не ловити «пригадайте».
     name: "chat_recall",
-    pattern: /(К|к)ицюн(я|ю), (?:при|з)гадай(?:[\s,:!?.]+([\s\S]*))?$/,
+    pattern: /(К|к)ицюн(я|ю|е|і), (?:при|з)гадай(?:[\s,:!?.]+([\s\S]*))?$/i,
     produce: (input, match) => {
       const typed = match[3]?.trim() ?? "";
       const query = typed || input.replyTo?.text?.trim() || "";
@@ -315,7 +321,7 @@ export const fixedRules: FixedRule[] = [
     // ігнорація для інших, як і в say_in_chat. Роздільник після «звіт»
     // обовʼязковий, щоб не ловити «звітність».
     name: "usage_report",
-    pattern: /(К|к)ицюн(я|ю), звіт(?:\s+(\d+))?(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), звіт(?:\s+(\d+))?(?:[!?.\s,]|$)/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const raw = match[3];
@@ -329,7 +335,7 @@ export const fixedRules: FixedRule[] = [
     // моделі для цього чату як є, з переносами рядків. Без тексту — беремо
     // повідомлення, на яке відповіли. Admin only, тиха ігнорація для інших.
     name: "special_instruction_add",
-    pattern: /(К|к)ицюн(я|ю), спеціальна інструкція(?:[\s,:!?.]+([\s\S]*))?$/,
+    pattern: /(К|к)ицюн(я|ю|е|і), спеціальна інструкція(?:[\s,:!?.]+([\s\S]*))?$/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const typed = match[3]?.trim() ?? "";
@@ -345,7 +351,7 @@ export const fixedRules: FixedRule[] = [
   {
     // «Кицюня, спеціальні інструкції» — список цього чату з id і датами.
     name: "special_instructions_list",
-    pattern: /(К|к)ицюн(я|ю), спеціальні інструкції(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), спеціальні інструкції(?:[!?.\s,]|$)/i,
     produce: (input, _match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       return [
@@ -356,7 +362,7 @@ export const fixedRules: FixedRule[] = [
   {
     // «Кицюня, забудь інструкцію 3» (можна з #) — id зі списку.
     name: "special_instruction_remove",
-    pattern: /(К|к)ицюн(я|ю), забудь інструкцію\s+#?(\d+)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), забудь інструкцію\s+#?(\d+)/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const id = Number.parseInt(match[3] ?? "", 10);
@@ -370,7 +376,7 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, модель дайджесту [haiku|скинь]». Стоїть перед chat_model, бо
     // той інакше зʼїв би «дайджесту haiku» як назву моделі.
     name: "digest_model",
-    pattern: /(К|к)ицюн(я|ю), модель дайджесту(?:\s*[!?.]*$|[\s:]+(.+?)[\s!?.]*$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), модель дайджесту(?:\s*[!?.]*$|[\s:]+(.+?)[\s!?.]*$)/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const arg = match[3]?.trim() ?? "";
@@ -388,7 +394,7 @@ export const fixedRules: FixedRule[] = [
     // Після «модель» має бути кінець, розділовий знак або пробіл, щоб не
     // ловити «модельєр».
     name: "chat_model",
-    pattern: /(К|к)ицюн(я|ю), модель(?:\s*[!?.]*$|[\s:]+(.+?)[\s!?.]*$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), модель(?:\s*[!?.]*$|[\s:]+(.+?)[\s!?.]*$)/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const arg = match[3]?.trim() ?? "";
@@ -405,7 +411,7 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, персона» у відповідь на повідомлення з текстом — замінити;
     // «Кицюня, персона скинь» — повернути ту, що в коді. Admin only.
     name: "chat_persona",
-    pattern: /(К|к)ицюн(я|ю), персона(?:\s*[!?.]*$|[\s:,]+([\s\S]+?)\s*$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), персона(?:\s*[!?.]*$|[\s:,]+([\s\S]+?)\s*$)/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const base = { replyTo: input.messageId, chatId: input.chatId };
@@ -422,7 +428,7 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, еволюціонуй зараз» — один крок самоеволюції промпту негайно,
     // навіть якщо автоматична еволюція в чаті вимкнена. Admin only.
     name: "evolve_now",
-    pattern: /(К|к)ицюн(я|ю), еволюціонуй зараз(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), еволюціонуй зараз(?:[!?.\s,]|$)/i,
     produce: (input, _match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       return [{ kind: "evolve_now", replyTo: input.messageId, chatId: input.chatId }];
@@ -432,7 +438,7 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, еволюціонуй» — увімкнути самоеволюцію в цьому чаті з кроком за
     // замовчуванням; «Кицюня, еволюціонуй 500» — свій крок. Admin only.
     name: "evolve_on",
-    pattern: /(К|к)ицюн(я|ю), еволюціонуй(?:[\s,:]+(\d+))?[\s!?.]*$/,
+    pattern: /(К|к)ицюн(я|ю|е|і), еволюціонуй(?:[\s,:]+(\d+))?[\s!?.]*$/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const base = { replyTo: input.messageId, chatId: input.chatId };
@@ -443,7 +449,7 @@ export const fixedRules: FixedRule[] = [
   {
     // «Кицюня, не еволюціонуй» — вимкнути; шар, що вже є, лишається. Admin only.
     name: "evolve_off",
-    pattern: /(К|к)ицюн(я|ю), не еволюціонуй(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), не еволюціонуй(?:[!?.\s,]|$)/i,
     produce: (input, _match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       return [{ kind: "stop_evolve", replyTo: input.messageId, chatId: input.chatId }];
@@ -455,7 +461,7 @@ export const fixedRules: FixedRule[] = [
     // вимкнути. Admin only. «еволюціонуй» сюди не підходить: після «еволюці»
     // має йти я/ю/ї.
     name: "evolution",
-    pattern: /(К|к)ицюн(я|ю), еволюці[яюї](?:\s*[!?.]*$|[\s:,]+(.+?)[\s!?.]*$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), еволюці[яюї](?:\s*[!?.]*$|[\s:,]+(.+?)[\s!?.]*$)/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const base = { replyTo: input.messageId, chatId: input.chatId };
@@ -472,7 +478,7 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, ліміт дайджесту» — показати стелю повідомлень; «… 200» — задати;
     // «… скинь» — дефолт з конфіга. Нуль чи не число — показати. Admin only.
     name: "digest_max",
-    pattern: /(К|к)ицюн(я|ю), ліміт дайджесту(?:\s*[!?.]*$|[\s:]+(.+?)[\s!?.]*$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), ліміт дайджесту(?:\s*[!?.]*$|[\s:]+(.+?)[\s!?.]*$)/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const arg = match[3]?.trim() ?? "";
@@ -489,14 +495,14 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, розкажи про учасників» — по абзацу на кожного постійного, з
     // профілів у базі. Для всіх: профілі й так без чутливого.
     name: "roster",
-    pattern: /(К|к)ицюн(я|ю), розкажи про учасників(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), розкажи про учасників(?:[!?.\s,]|$)/i,
     produce: (input) => [{ kind: "invoke_roster", replyTo: input.messageId }],
   },
   {
     // «Кицюня, не ігноруй» у відповідь на повідомлення. Адмін бота знімає
     // будь-який ігнор, модератор чату — лише ігнор свого чату.
     name: "unignore_user",
-    pattern: /(К|к)ицюн(я|ю), не ігноруй(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), не ігноруй(?:[!?.\s,]|$)/i,
     produce: (input, _match, state) => {
       const role = actorRole(input, state);
       if (role === "none" || role === "chat_admin") return null;
@@ -519,7 +525,7 @@ export const fixedRules: FixedRule[] = [
     // реакції на неї, крім «забудь мене». Адмін бота — глобально, модератор
     // чату — у своєму чаті. Себе, бота, адміна бота й адмінів чату не чіпаємо.
     name: "ignore_user",
-    pattern: /(К|к)ицюн(я|ю), ігноруй(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), ігноруй(?:[!?.\s,]|$)/i,
     produce: (input, _match, state) => {
       const role = actorRole(input, state);
       if (role === "none" || role === "chat_admin") return null;
@@ -549,7 +555,7 @@ export const fixedRules: FixedRule[] = [
   {
     // «Кицюня, кого ігноруєш?» — адміну бота всіх, модератору чату — свій чат.
     name: "list_ignored",
-    pattern: /(К|к)ицюн(я|ю), кого ігноруєш\??/,
+    pattern: /(К|к)ицюн(я|ю|е|і), кого ігноруєш\??/i,
     produce: (input, _match, state) => {
       const role = actorRole(input, state);
       if (role === "none" || role === "chat_admin") return null;
@@ -567,7 +573,7 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, онови профілі» — перегенерувати профілі постійних учасників
     // цього чату. Адмін бота або будь-який адмін чату.
     name: "refresh_profiles",
-    pattern: /(К|к)ицюн(я|ю), онови профілі(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), онови профілі(?:[!?.\s,]|$)/i,
     produce: (input, _match, state) => {
       const role = actorRole(input, state);
       if (role === "none") return null;
@@ -586,7 +592,7 @@ export const fixedRules: FixedRule[] = [
     // — переказ у персоні кожного чату. Багаторядковий текст; без тексту —
     // повідомлення, на яке відповіли. Admin only.
     name: "announce",
-    pattern: /(К|к)ицюн(я|ю), оголоси( своїми словами)?(?:[\s,:!?.]+([\s\S]*))?$/,
+    pattern: /(К|к)ицюн(я|ю|е|і), оголоси( своїми словами)?(?:[\s,:!?.]+([\s\S]*))?$/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const typed = match[4]?.trim() ?? "";
@@ -598,7 +604,7 @@ export const fixedRules: FixedRule[] = [
   {
     // «Кицюня, без оголошень» / «Кицюня, з оголошеннями» — на поточний чат. Admin only.
     name: "set_announce",
-    pattern: /(К|к)ицюн(я|ю), (без оголошень|з оголошеннями)(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), (без оголошень|з оголошеннями)(?:[!?.\s,]|$)/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       return [
@@ -615,7 +621,7 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, хто абʼюзить?» — удари й бани. Тільки адмін бота: відповідальність
     // перед Anthropic на власнику акаунта, тож і право прощати — у нього.
     name: "list_abuse",
-    pattern: /(К|к)ицюн(я|ю), хто аб(ʼ|')юзить\??/,
+    pattern: /(К|к)ицюн(я|ю|е|і), хто аб(ʼ|')юзить\??/i,
     produce: (input, _match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       return [{ kind: "list_abuse", replyTo: input.messageId }];
@@ -624,7 +630,7 @@ export const fixedRules: FixedRule[] = [
   {
     // «Кицюня, пробач» у відповідь на повідомлення людини: стерти удари й бан.
     name: "forgive_abuse",
-    pattern: /(К|к)ицюн(я|ю), пробач(?:[!?.\s,]|$)/,
+    pattern: /(К|к)ицюн(я|ю|е|і), пробач(?:[!?.\s,]|$)/i,
     produce: (input, _match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const target = input.replyTo;
@@ -643,7 +649,7 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, реакція 30» / «реакція 30%» — шанс відповісти на згадку імені
     // посеред фрази; «Кицюня, реакція» — показати. Admin only, на поточний чат.
     name: "mention_chance",
-    pattern: /(К|к)ицюн(я|ю), реакці[яю](?:[\s,:]+(\d+(?:[.,]\d+)?)\s*%?)?[\s!?.]*$/,
+    pattern: /(К|к)ицюн(я|ю|е|і), реакці[яю](?:[\s,:]+(\d+(?:[.,]\d+)?)\s*%?)?[\s!?.]*$/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const base = { replyTo: input.messageId, chatId: input.chatId };
@@ -660,7 +666,7 @@ export const fixedRules: FixedRule[] = [
     // chance = -1: shell підставить дефолт із конфіга.
     name: "chime_in",
     pattern:
-      /(К|к)ицюн(я|ю), (не влазь|влазь|влазиш)(?:[\s,:]+(\d+(?:[.,]\d+)?)\s*%?)?(?:[!?.\s,]|$)/,
+      /(К|к)ицюн(я|ю|е|і), (не влазь|влазь|влазиш)(?:[\s,:]+(\d+(?:[.,]\d+)?)\s*%?)?(?:[!?.\s,]|$)/i,
     produce: (input, match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       const base = { replyTo: input.messageId, chatId: input.chatId };
@@ -676,7 +682,7 @@ export const fixedRules: FixedRule[] = [
     // «Кицюня, опиши всі чати» / «опиши чати, в яких ти сидиш». Admin only:
     // відповідь містить назви чатів і імена людей, питати краще в особистих.
     name: "describe_chats",
-    pattern: /(К|к)ицюн(я|ю), опиши (?:всі )?чати/,
+    pattern: /(К|к)ицюн(я|ю|е|і), опиши (?:всі )?чати/i,
     produce: (input, _match, state) => {
       if (state.policy.adminUserId !== input.senderId) return null;
       return [{ kind: "describe_chats", replyTo: input.messageId }];
@@ -684,7 +690,7 @@ export const fixedRules: FixedRule[] = [
   },
   {
     name: "rate_status",
-    pattern: /(К|к)ицюн(я|ю), скільки в мене лишилось\??/,
+    pattern: /(К|к)ицюн(я|ю|е|і), скільки в мене лишилось\??/i,
     produce: (input) => [
       {
         kind: "report_user_rate_status",

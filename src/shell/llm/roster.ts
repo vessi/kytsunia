@@ -7,6 +7,7 @@ import type { LlmCallStore } from "../storage/llm-calls.js";
 import type { RegularProfile, RegularsStore } from "../storage/regulars.js";
 import type { TypingStarter } from "../typing.js";
 import type { CacheTtl, LlmClient, SystemBlock } from "./anthropic.js";
+import { checkLimits } from "./limits.js";
 import { displayWithHandle } from "./names.js";
 import { renderInstructionsBlock } from "./persona.js";
 import { calculateCost } from "./pricing.js";
@@ -100,14 +101,17 @@ export async function invokeRoster(
     weight: 1,
   };
 
-  const globalStatus = deps.llmCallStore.checkGlobalRate(deps.globalDailyCap);
-  if (!globalStatus.allowed) {
+  const limits = checkLimits(deps.llmCallStore, {
+    weight: baseRecord.weight,
+    globalDailyCap: deps.globalDailyCap,
+    user: { userId, defaultDailyLimit: deps.defaultDailyLimit },
+  });
+  if (limits === "global_cap") {
     deps.llmCallStore.record({ ...baseRecord, status: "rate_limited", errorMessage: "global_cap" });
     await ctx.reply("На сьогодні досить, до завтра.", { reply_to_message_id: replyTo });
     return;
   }
-  const userStatus = deps.llmCallStore.checkUserRate(userId, deps.defaultDailyLimit);
-  if (!userStatus.allowed) {
+  if (limits !== "ok") {
     deps.llmCallStore.record({ ...baseRecord, status: "rate_limited", errorMessage: "user_limit" });
     await ctx.reply("Усе, на сьогодні досить.", { reply_to_message_id: replyTo });
     return;

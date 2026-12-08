@@ -180,3 +180,13 @@ describe("matchLlmFallback", () => {
     expect(result).toBeNull();
   });
 });
+
+describe("matchLlmFallback: case and vocative forms", () => {
+  it("treats a shouted name and «, Кицюне,» as a direct address", () => {
+    for (const text of ["КИЦЮНЯ, ти тут?", "та ну, Кицюне, серйозно"]) {
+      expect(matchLlmFallback(buildInput({ text }), buildState()), text).toEqual([
+        { kind: "invoke_llm_reply", replyTo: 1 },
+      ]);
+    }
+  });
+});

@@ -1616,6 +1616,25 @@ describe("invokeLlmReply: typing indicator", () => {
 
     expect(startTyping).not.toHaveBeenCalled();
   });
+
+  it("does not run the abuse classifier for a rate-limited request", async () => {
+    const check = vi.fn(async () => "ok" as const);
+    const { ctx } = makeCtx({ text: "Кицюня, привіт" });
+    await invokeLlmReply(
+      ctx,
+      999,
+      deps({
+        abuseGuard: { check },
+        llmCallStore: {
+          record: vi.fn(),
+          checkUserRate: vi.fn().mockReturnValue({ used: 100, limit: 100, allowed: false }),
+          checkGlobalRate: vi.fn().mockReturnValue({ used: 0, cap: 1000, allowed: true }),
+          usageSummary: vi.fn(),
+        },
+      }),
+    );
+    expect(check).not.toHaveBeenCalled();
+  });
 });
 
 describe("invokeLlmReply: chat recall", () => {
