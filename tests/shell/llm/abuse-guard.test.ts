@@ -3,13 +3,13 @@ import type { Context } from "grammy";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  ABUSE_PROMPT,
   type AbuseGuardDeps,
   makeAbuseGuard,
   parseVerdict,
   renderAbuseInput,
 } from "../../../src/shell/llm/abuse-guard.js";
 import type { LlmClient, LlmReply } from "../../../src/shell/llm/anthropic.js";
+import { ABUSE_PROMPT } from "../../../src/shell/llm/prompts.js";
 import { makeAbuseStore } from "../../../src/shell/storage/abuse.js";
 import { makeLlmCallStore } from "../../../src/shell/storage/llm-calls.js";
 import { openTestDb } from "../../helpers/db.js";

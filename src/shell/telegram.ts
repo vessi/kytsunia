@@ -15,9 +15,9 @@ import {
 import type { InvokeLlmDeps } from "./llm/invoke.js";
 import { invokeLlmReply } from "./llm/invoke.js";
 import { modelChoicesHelp, resolveModel } from "./llm/models.js";
-import { PERSONA_PROMPT } from "./llm/persona.js";
 import type { ProfileRefreshDeps, RefreshOptions } from "./llm/profile-refresh.js";
 import { refreshProfiles } from "./llm/profile-refresh.js";
+import { PERSONA_PROMPT } from "./llm/prompts.js";
 import type { InvokeRosterDeps } from "./llm/roster.js";
 import { invokeRoster } from "./llm/roster.js";
 import { syncUsernames } from "./llm/sync-usernames.js";
@@ -31,6 +31,7 @@ import type { RegularsStore } from "./storage/regulars.js";
 import type { DynamicRuleStore } from "./storage/rules.js";
 import type { UsersStore } from "./storage/users.js";
 import { formatKyivDate, formatKyivTime, startOfKyivDay } from "./time.js";
+import { startTyping, type TypingStarter } from "./typing.js";
 import { formatUsageReport } from "./usage-report.js";
 
 const CHAT_ADMIN_REFRESH_INTERVAL_MS = 24 * 3600_000;
@@ -81,7 +82,14 @@ export type ExecuteDeps = {
   // Самоеволюція промпту під чат.
   evolve: EvolveDeps;
   evolveMaxEvery: number;
+  // «Друкує…» на час довгих фонових задач; у тестах — заглушка.
+  startTyping?: TypingStarter;
 };
+
+/** Вмикає «друкує…» для довгої задачі; повертає функцію, що його гасить. */
+function typingFor(ctx: Context, deps: ExecuteDeps): () => void {
+  return (deps.startTyping ?? startTyping)(ctx);
+}
 
 /** Технічний підсумок кроку еволюції для адміна (репліка в чат іде окремо). */
 export function describeEvolveResult(r: EvolveResult): string {
@@ -119,6 +127,7 @@ export function describeEvolveResult(r: EvolveResult): string {
 
 function runEvolutionStep(ctx: Context, chatId: number, replyTo: number, deps: ExecuteDeps): void {
   const api = ctx.api;
+  const stopTyping = typingFor(ctx, deps);
   void invokeEvolution(api, chatId, deps.evolve, {
     trigger: "manual",
     requestedByUserId: ctx.from?.id ?? 0,
@@ -135,7 +144,8 @@ function runEvolutionStep(ctx: Context, chatId: number, replyTo: number, deps: E
         "evolution step failed",
       );
       return api.sendMessage(chatId, "Еволюція зламалась, глянь логи.");
-    });
+    })
+    .finally(stopTyping);
 }
 
 export function toMessageInput(ctx: Context): MessageInput | null {
@@ -518,7 +528,14 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
           : `Надсилаю в ${chats} чатах.`,
         { reply_to_message_id: action.replyTo },
       );
-      const r = await announce({ ...deps.announce, api: ctx.api }, action.text, action.inPersona);
+      // Переказ своїми словами — виклик моделі на кожен чат, тож показуємо, що працюємо.
+      const stopTyping = action.inPersona ? typingFor(ctx, deps) : () => undefined;
+      let r: Awaited<ReturnType<typeof announce>>;
+      try {
+        r = await announce({ ...deps.announce, api: ctx.api }, action.text, action.inPersona);
+      } finally {
+        stopTyping();
+      }
       const parts = [`Оголосила в ${r.sent}.`];
       if (r.failed > 0) parts.push(`Не вийшло: ${r.failed}.`);
       if (r.skipped > 0) parts.push(`Без оголошень: ${r.skipped}.`);
@@ -615,6 +632,7 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
       deps.chatsOverviewInProgress.running = true;
       await ctx.reply("Дивлюся по чатах, це хвилина-дві.", { reply_to_message_id: action.replyTo });
       const chatId = ctx.chat?.id ?? 0;
+      const stopTyping = typingFor(ctx, deps);
       void describeChats(
         { ...deps.chatsOverview, api: ctx.api },
         { chatId, userId: ctx.from?.id ?? 0, userName: ctx.from?.first_name ?? "" },
@@ -628,6 +646,7 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
           return ctx.api.sendMessage(chatId, "Опис чатів зламався, глянь логи.");
         })
         .finally(() => {
+          stopTyping();
           deps.chatsOverviewInProgress.running = false;
         });
       return;
@@ -655,6 +674,7 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
         reply_to_message_id: action.replyTo,
       });
       const api = ctx.api;
+      const stopTyping = typingFor(ctx, deps);
       void refreshProfiles(deps.profileRefresh, {
         ...deps.profileRefreshOptions,
         chatId: action.chatId,
@@ -696,7 +716,10 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
           );
           return api.sendMessage(action.chatId, "Оновлення профілів зламалось, глянь логи.");
         })
-        .finally(() => deps.profileRefreshInProgress.delete(action.chatId));
+        .finally(() => {
+          stopTyping();
+          deps.profileRefreshInProgress.delete(action.chatId);
+        });
       return;
     }
     case "opt_out_profile": {

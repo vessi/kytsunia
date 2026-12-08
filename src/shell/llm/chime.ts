@@ -11,18 +11,14 @@ import { formatKyivNow, startOfKyivDay } from "../time.js";
 import type { CacheTtl, LlmClient, SystemBlock } from "./anthropic.js";
 import { renderTranscript } from "./digest.js";
 import { checkLimits } from "./limits.js";
-import { renderAdaptationBlock, renderInstructionsBlock } from "./persona.js";
 import { calculateCost } from "./pricing.js";
 import { collectChatProfiles, renderProfilesBlock } from "./profiles.js";
-
-// Що модель відповідає, коли сказати нема чого. Порівнюємо без розділових знаків.
-export const SILENCE = "мовчу";
-
-export const CHIME_PROMPT = `Тебе ніхто не кликав: розмова в чаті йде без тебе, а це просто нагода вставити слово. Нижче — останні повідомлення.
-
-Влазь лише тоді, коли справді є що додати: влучний коментар до теми, факт, якого бракує, або жарт, який просить сам контекст. Одна коротка репліка, як завжди, у своєму стилі, по темі останніх повідомлень. Не звертайся до когось особисто, якщо репліка не про нього. Не влазь у важкі, особисті чи сумні розмови, у суперечки про політику і в те, що тебе не стосується. Не повторюй того, що вже сказали.
-
-Якщо додати нема чого, або ти сумніваєшся, відповідай рівно одним словом: ${SILENCE}. Мовчати — нормально, це має бути найчастіша відповідь.`;
+import {
+  CHIME_PROMPT,
+  renderAdaptationBlock,
+  renderInstructionsBlock,
+  SILENCE,
+} from "./prompts.js";
 
 export type ChimeDeps = {
   db: Db;

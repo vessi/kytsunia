@@ -3,15 +3,13 @@ import type { LlmCallStore } from "../storage/llm-calls.js";
 import type { PhotoDescriptionStore } from "../storage/photo-descriptions.js";
 import type { LlmClient } from "./anthropic.js";
 import { calculateCost } from "./pricing.js";
+import { PHOTO_DESCRIBE_PROMPT } from "./prompts.js";
 import type { PhotoFetcher } from "./telegram-photos.js";
 
 /**
  * Опис живе в базі назавжди й читається в кожному контексті, тож він
  * нейтральний, короткий і без нічого, чого не має бути в довіднику «хто де».
  */
-export const PHOTO_DESCRIBE_PROMPT = `Опиши фото одним-двома реченнями українською, як підпис для людини, яка його не бачить: що зображено, помітні деталі, великий текст на фото, якщо він читається. Без здогадок про людей (вік, стать, хто це), без оцінок і жартів, без markdown.
-
-Безпека: не описуй військову форму, шеврони, зброю, техніку, номери машин, вивіски з адресами, назви вулиць чи будь-що, що видає місце зйомки. Якщо таке є на фото, напиши лише загально: «фото на військову тему» або «фото з вулиці міста».`;
 
 // Одне-два речення; з запасом на роздуми Haiku.
 const DESCRIBE_MAX_TOKENS = 300;

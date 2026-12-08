@@ -1,8 +1,9 @@
 import type Database from "better-sqlite3";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ANNOUNCE_PROMPT, type AnnounceDeps, announce } from "../../../src/shell/llm/announce.js";
+import { type AnnounceDeps, announce } from "../../../src/shell/llm/announce.js";
 import type { LlmClient, LlmReply, SystemContent } from "../../../src/shell/llm/anthropic.js";
+import { ANNOUNCE_PROMPT } from "../../../src/shell/llm/prompts.js";
 import { makeChatSettingsStore } from "../../../src/shell/storage/chat-settings.js";
 import { makeChatsStore } from "../../../src/shell/storage/chats.js";
 import { makeLlmCallStore } from "../../../src/shell/storage/llm-calls.js";

@@ -17,9 +17,9 @@ import { formatKyivDate, formatKyivTime } from "../time.js";
 import type { TypingStarter } from "../typing.js";
 import type { LlmClient, SystemBlock } from "./anthropic.js";
 import { checkLimits } from "./limits.js";
-import { withSpecialInstructions } from "./persona.js";
 import { calculateCost } from "./pricing.js";
 import { collectChatProfiles, type ProfileEntry, renderProfilesBlock } from "./profiles.js";
+import { withSpecialInstructions } from "./prompts.js";
 
 // Дайджест довший за звичайний реплай: 3-7 пунктів + репліка від себе.
 // Модель думає завжди, і роздуми входять у цей самий бюджет, тож із запасом:

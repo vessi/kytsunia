@@ -1,7 +1,7 @@
 import { formatKyivNow } from "../time.js";
 import type { CacheTtl, ImageContent, SystemBlock, UserContent } from "./anthropic.js";
-import { renderAdaptationBlock, renderInstructionsBlock } from "./persona.js";
 import { type ProfileEntry, renderProfilesBlock } from "./profiles.js";
+import { renderAdaptationBlock, renderInstructionsBlock } from "./prompts.js";
 import type { ThreadMessage } from "./thread.js";
 
 export type RecentMessage = {

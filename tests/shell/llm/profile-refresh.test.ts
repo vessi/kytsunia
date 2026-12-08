@@ -6,9 +6,9 @@ import {
   buildProfileRequest,
   findCandidates,
   OPSEC_PATTERN,
-  PROFILE_GENERATOR_PROMPT,
   refreshProfiles,
 } from "../../../src/shell/llm/profile-refresh.js";
+import { PROFILE_GENERATOR_PROMPT } from "../../../src/shell/llm/prompts.js";
 import { makeLlmCallStore } from "../../../src/shell/storage/llm-calls.js";
 import { makeMessageAppender } from "../../../src/shell/storage/messages.js";
 import { makeRegularsStore } from "../../../src/shell/storage/regulars.js";

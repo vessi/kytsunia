@@ -3,7 +3,7 @@ import { z } from "zod";
 import { loadConfig } from "../src/config.js";
 import { makeLlmClient } from "../src/shell/llm/anthropic.js";
 import { buildLlmRequest } from "../src/shell/llm/context.js";
-import { buildPersonaPrompt } from "../src/shell/llm/persona.js";
+import { buildPersonaPrompt } from "../src/shell/llm/prompts.js";
 import { calculateCost } from "../src/shell/llm/pricing.js";
 import { createLogger } from "../src/shell/logger.js";
 

@@ -5,9 +5,9 @@ import {
   modelDisplayName,
   OPSEC_RULES,
   PERSONA_PROMPT,
-} from "../../../src/shell/llm/persona.js";
-import { PROFILE_GENERATOR_PROMPT } from "../../../src/shell/llm/profile-refresh.js";
-import { ROSTER_PROMPT } from "../../../src/shell/llm/roster.js";
+  PROFILE_GENERATOR_PROMPT,
+  ROSTER_PROMPT,
+} from "../../../src/shell/llm/prompts.js";
 
 const base = {
   model: "claude-haiku-4-5-20251001",

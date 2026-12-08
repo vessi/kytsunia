@@ -4,12 +4,12 @@ import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LlmClient, LlmReply, SystemContent } from "../../../src/shell/llm/anthropic.js";
 import {
-  CHIME_PROMPT,
   type ChimeDeps,
   invokeChime,
   isSilence,
   makeChimeScheduler,
 } from "../../../src/shell/llm/chime.js";
+import { CHIME_PROMPT } from "../../../src/shell/llm/prompts.js";
 import { makeChatSettingsStore } from "../../../src/shell/storage/chat-settings.js";
 import { makeInstructionStore } from "../../../src/shell/storage/instructions.js";
 import { makeLlmCallStore } from "../../../src/shell/storage/llm-calls.js";

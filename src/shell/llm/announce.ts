@@ -6,13 +6,10 @@ import type { ChatsStore } from "../storage/chats.js";
 import type { LlmCallStore } from "../storage/llm-calls.js";
 import type { CacheTtl, LlmClient, SystemBlock } from "./anthropic.js";
 import { calculateCost } from "./pricing.js";
+import { ANNOUNCE_PROMPT } from "./prompts.js";
 
 // Оголошення — кілька речень, не простирадло.
 const ANNOUNCE_MAX_TOKENS = 1500;
-
-export const ANNOUNCE_PROMPT = `Адмін просить тебе розповісти цьому чату новини про тебе саму — що змінилось після оновлення. Нижче його нотатки.
-
-Перекажи їх своїми словами, у своєму стилі, як коротке оголошення: до пʼяти-шести речень, без markdown і без нумерації. Не додавай нічого, чого в нотатках нема, і не пропускай пунктів, які стосуються учасників. Технічні деталі, що людей не стосуються, можна опустити.`;
 
 export type AnnounceDeps = {
   api: Pick<Api, "sendMessage">;

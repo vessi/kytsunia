@@ -25,7 +25,7 @@ import {
   FACTCHECK_PROMPT,
   RECALL_PROMPT,
   SEARCH_PROMPT,
-} from "./shell/llm/persona.js";
+} from "./shell/llm/prompts.js";
 import type { InvokeRosterDeps } from "./shell/llm/roster.js";
 import { makePhotoFetcher } from "./shell/llm/telegram-photos.js";
 import { createLogger } from "./shell/logger.js";

@@ -3,12 +3,12 @@ import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LlmClient, LlmReply } from "../../../src/shell/llm/anthropic.js";
 import {
-  CHAT_OVERVIEW_PROMPT,
   describeChats,
   listGroupChats,
   renderOverview,
   renderStats,
 } from "../../../src/shell/llm/chats-overview.js";
+import { CHAT_OVERVIEW_PROMPT } from "../../../src/shell/llm/prompts.js";
 import { makeLlmCallStore } from "../../../src/shell/storage/llm-calls.js";
 import { makeMessageAppender } from "../../../src/shell/storage/messages.js";
 import { openTestDb } from "../../helpers/db.js";

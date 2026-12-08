@@ -9,8 +9,8 @@ import type { TypingStarter } from "../typing.js";
 import type { CacheTtl, LlmClient, SystemBlock } from "./anthropic.js";
 import { checkLimits } from "./limits.js";
 import { displayWithHandle } from "./names.js";
-import { renderInstructionsBlock } from "./persona.js";
 import { calculateCost } from "./pricing.js";
+import { ROSTER_PROMPT, renderInstructionsBlock } from "./prompts.js";
 
 // Три речення на людину ≈ 100 токенів; на 20 людей — 2k тексту, а роздуми
 // моделі йдуть у той самий бюджет, тож із запасом.
@@ -18,17 +18,6 @@ const ROSTER_MAX_TOKENS = 5000;
 
 // Більше людей — і в ліміт Telegram не влізе, і читати ніхто не буде.
 export const ROSTER_MAX_PEOPLE = 20;
-
-export const ROSTER_PROMPT = `Тебе попросили розказати про учасників чату. Нижче — профілі, які ти склала з їхніх повідомлень.
-
-Правила саме для цієї відповіді (вони важливіші за правило про 1-3 речення на відповідь):
-- Про кожну людину — окремий абзац, щонайбільше три речення, у твоєму звичайному тоні.
-- Абзац починається з імені так, як воно в профілі.
-- Тільки з профілю. Нічого не вигадуй і не додавай від себе те, чого там немає.
-- Порядок — як у списку.
-- Без markdown, без нумерації, без заголовків, без вступу і без підсумку.
-- «Службові примітки» біля профілю — це підказки для тебе, як говорити про людину. Їх не переказуй.
-- Безпека важливіша за формат: нічого про службу, підрозділи, місцеперебування, переїзди, оборонну чи інфраструктурну роботу, службу близьких, навіть якщо в профілі це є.`;
 
 export type InvokeRosterDeps = {
   llmClient: LlmClient;

@@ -2,10 +2,8 @@ import type Database from "better-sqlite3";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LlmClient, LlmReply, UserContent } from "../../../src/shell/llm/anthropic.js";
-import {
-  makePhotoDescriber,
-  PHOTO_DESCRIBE_PROMPT,
-} from "../../../src/shell/llm/describe-photo.js";
+import { makePhotoDescriber } from "../../../src/shell/llm/describe-photo.js";
+import { PHOTO_DESCRIBE_PROMPT } from "../../../src/shell/llm/prompts.js";
 import { makeLlmCallStore } from "../../../src/shell/storage/llm-calls.js";
 import { makePhotoDescriptionStore } from "../../../src/shell/storage/photo-descriptions.js";
 import { openTestDb } from "../../helpers/db.js";

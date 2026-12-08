@@ -7,10 +7,10 @@ import type {
   SystemContent,
   UserContent,
 } from "../../../src/shell/llm/anthropic.js";
+import { ROSTER_PROMPT } from "../../../src/shell/llm/prompts.js";
 import {
   type InvokeRosterDeps,
   invokeRoster,
-  ROSTER_PROMPT,
   renderRosterProfiles,
   selectRosterProfiles,
 } from "../../../src/shell/llm/roster.js";

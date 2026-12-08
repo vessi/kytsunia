@@ -6,7 +6,6 @@ import type { LlmClient, LlmReply, SystemContent } from "../../../src/shell/llm/
 import {
   buildEvolveRequest,
   countMessagesSince,
-  EVOLVE_PROMPT,
   EVOLVE_RETRY_MS,
   type EvolveDeps,
   evolutionDue,
@@ -15,6 +14,7 @@ import {
   makeEvolveState,
   parseEvolution,
 } from "../../../src/shell/llm/evolve.js";
+import { EVOLVE_PROMPT } from "../../../src/shell/llm/prompts.js";
 import { makeAdaptationStore } from "../../../src/shell/storage/chat-adaptations.js";
 import { makeChatSettingsStore } from "../../../src/shell/storage/chat-settings.js";
 import { makeInstructionStore } from "../../../src/shell/storage/instructions.js";
