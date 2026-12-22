@@ -6,7 +6,6 @@ import { getRecentMessages } from "../storage/messages.js";
 import { formatKyivDate } from "../time.js";
 import type { LlmClient } from "./anthropic.js";
 import { renderTranscript } from "./digest.js";
-import { calculateCost } from "./pricing.js";
 import { CHAT_OVERVIEW_PROMPT } from "./prompts.js";
 
 // Скільки останніх повідомлень чату показуємо моделі як зразок. Уся історія
@@ -141,13 +140,7 @@ export async function describeChats(
         deps.model,
         OVERVIEW_MAX_TOKENS,
       );
-      const cost =
-        calculateCost(deps.model, {
-          inputTokens: reply.inputTokens,
-          outputTokens: reply.outputTokens,
-          cacheReadTokens: reply.cacheReadTokens,
-          cacheWriteTokens: reply.cacheWriteTokens,
-        }) ?? 0;
+      const cost = deps.llmCallStore.costOf(deps.model, reply);
       deps.llmCallStore.record({
         ...record,
         status: "ok",
@@ -155,14 +148,14 @@ export async function describeChats(
         outputTokens: reply.outputTokens,
         cacheReadTokens: reply.cacheReadTokens,
         cacheWriteTokens: reply.cacheWriteTokens,
-        costUsd: cost,
+        ...(cost !== null ? { costUsd: cost } : {}),
       });
       out.push({
         chatId: stats.chatId,
         title,
         header,
         description: reply.text.trim() || null,
-        costUsd: cost,
+        costUsd: cost ?? 0,
       });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);

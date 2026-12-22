@@ -1,5 +1,7 @@
+import { calculateCost, type Usage } from "../llm/pricing.js";
 import { startOfKyivDay } from "../time.js";
 import type { Db } from "./db.js";
+import { makeModelPriceStore } from "./model-prices.js";
 
 export type CallStatus = "ok" | "rate_limited" | "error";
 
@@ -51,11 +53,14 @@ export type UsageSummary = {
   rateLimited: number;
   byChat: Array<{ chatId: number } & UsageBucket>;
   byUser: Array<{ userId: number; userName: string; calls: number; costUsd: number }>;
-  byModel: Array<{ model: string; calls: number; costUsd: number }>;
+  // unpriced — виклики без вартості: ціни моделі на той момент не було.
+  byModel: Array<{ model: string; calls: number; costUsd: number; unpriced: number }>;
 };
 
 export type LlmCallStore = {
   record: (record: CallRecord) => void;
+  // Вартість виклику за поточною ціною з model_prices; null — ціни немає.
+  costOf: (model: string, usage: Usage) => number | null;
   checkUserRate: (userId: number, defaultLimit: number) => RateCheck;
   checkGlobalRate: (cap: number) => GlobalRateCheck;
   usageSummary: (sinceTs: number) => UsageSummary;
@@ -69,6 +74,7 @@ interface CountRow {
 }
 
 export function makeLlmCallStore(db: Db): LlmCallStore {
+  const prices = makeModelPriceStore(db);
   const insertStmt = db.prepare(`
     INSERT INTO llm_calls (
       ts, chat_id, user_id, user_name, trigger_msg_id,
@@ -112,12 +118,15 @@ export function makeLlmCallStore(db: Db): LlmCallStore {
      GROUP BY user_id ORDER BY costUsd DESC, calls DESC LIMIT 5`,
   );
   const byModelStmt = db.prepare(
-    `SELECT model, COUNT(*) as calls, COALESCE(SUM(cost_usd), 0) as costUsd
+    `SELECT model, COUNT(*) as calls, COALESCE(SUM(cost_usd), 0) as costUsd,
+            SUM(cost_usd IS NULL) as unpriced
      FROM llm_calls WHERE ts >= ? AND status = 'ok'
      GROUP BY model ORDER BY costUsd DESC, calls DESC`,
   );
 
   return {
+    costOf: (model, usage) => calculateCost(prices.get(model), usage),
+
     usageSummary: (sinceTs) => {
       const ok = totalStmt.get(sinceTs) as UsageBucket;
       const statuses = statusStmt.all(sinceTs) as Array<{ status: CallStatus; n: number }>;

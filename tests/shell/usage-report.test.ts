@@ -69,7 +69,7 @@ describe("formatUsageReport", () => {
         { userId: 1, userName: "Андрій", calls: 21, costUsd: 0.4 },
         { userId: 2, userName: "", calls: 2, costUsd: 0.02 },
       ],
-      byModel: [{ model: "claude-sonnet-5", calls: 42, costUsd: 0.83 }],
+      byModel: [{ model: "claude-sonnet-5", calls: 42, costUsd: 0.83, unpriced: 0 }],
     };
     const today: UsageSummary = {
       ...empty,
@@ -97,13 +97,33 @@ describe("formatUsageReport", () => {
     );
   });
 
+  it("names models without a price instead of showing $0", () => {
+    const period: UsageSummary = {
+      ...empty,
+      ok: { ...empty.ok, calls: 3, costUsd: 1.2 },
+      byModel: [
+        { model: "claude-sonnet-5", calls: 2, costUsd: 1.2, unpriced: 0 },
+        { model: "claude-opus-5-6", calls: 1, costUsd: 0, unpriced: 1 },
+      ],
+    };
+    const text = formatUsageReport({
+      days: 1,
+      sinceTs: SINCE,
+      period,
+      today: period,
+      currentChatId: 1,
+    });
+    expect(text).toContain("Без ціни, у суму не входять: claude-opus-5-6 (1 виклик).");
+    expect(text).toContain("claude-opus-5-6: 1 виклик, ціна невідома");
+  });
+
   it("lists models only when there is more than one", () => {
     const period: UsageSummary = {
       ...empty,
       ok: { ...empty.ok, calls: 3, costUsd: 1.5 },
       byModel: [
-        { model: "claude-sonnet-5", calls: 2, costUsd: 1.2 },
-        { model: "claude-haiku-4-5-20251001", calls: 1, costUsd: 0.3 },
+        { model: "claude-sonnet-5", calls: 2, costUsd: 1.2, unpriced: 0 },
+        { model: "claude-haiku-4-5-20251001", calls: 1, costUsd: 0.3, unpriced: 0 },
       ],
     };
     const text = formatUsageReport({

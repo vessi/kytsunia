@@ -14,7 +14,9 @@ import {
 } from "./llm/evolve.js";
 import type { InvokeLlmDeps } from "./llm/invoke.js";
 import { invokeLlmReply } from "./llm/invoke.js";
-import { modelChoicesHelp, resolveModel } from "./llm/models.js";
+import { modelChoicesHelp, probeModel, resolveModel } from "./llm/models.js";
+import { invokePriceLookup } from "./llm/price-lookup.js";
+import { formatPrice } from "./llm/pricing.js";
 import type { ProfileRefreshDeps, RefreshOptions } from "./llm/profile-refresh.js";
 import { refreshProfiles } from "./llm/profile-refresh.js";
 import { PERSONA_PROMPT } from "./llm/prompts.js";
@@ -26,6 +28,7 @@ import type { ChatSettingsStore } from "./storage/chat-settings.js";
 import type { IgnoredUsersStore } from "./storage/ignored.js";
 import type { InstructionStore } from "./storage/instructions.js";
 import type { LlmCallStore } from "./storage/llm-calls.js";
+import type { ModelPriceStore } from "./storage/model-prices.js";
 import type { OptOutsStore } from "./storage/opt-outs.js";
 import type { RegularsStore } from "./storage/regulars.js";
 import type { DynamicRuleStore } from "./storage/rules.js";
@@ -57,6 +60,8 @@ export type ExecuteDeps = {
   ignoredUsersStore: IgnoredUsersStore;
   instructionStore: InstructionStore;
   chatSettings: ChatSettingsStore;
+  // Ціни моделей для обліку витрат; нову модель адмін додає командою.
+  modelPrices: ModelPriceStore;
   defaultModel: string;
   defaultDigestModel: string;
   // Глобальна стеля повідомлень у дайджесті; чат може замінити її будь-якою.
@@ -123,6 +128,38 @@ export function describeEvolveResult(r: EvolveResult): string {
       }
   }
   return "Щось пішло не так.";
+}
+
+/** Пробний запит до моделі, якої ще немає в таблиці цін. false — не підійшла, адміну вже сказано. */
+async function probeNewModel(
+  ctx: Context,
+  action: { chatId: number; replyTo: number },
+  model: string,
+  deps: ExecuteDeps,
+): Promise<boolean> {
+  const { llmClient, cacheTtl } = deps.invokeLlmDeps;
+  const stopTyping = typingFor(ctx, deps);
+  const probe = await probeModel(llmClient, model, cacheTtl).finally(stopTyping);
+  if (probe.kind === "ok") {
+    deps.llmCallStore.record({
+      ts: Date.now(),
+      chatId: action.chatId,
+      userId: ctx.from?.id ?? 0,
+      userName: ctx.from?.first_name ?? "",
+      triggerMsgId: action.replyTo,
+      model,
+      weight: 0,
+      status: "ok",
+      ...probe.usage,
+    });
+    return true;
+  }
+  const text =
+    probe.kind === "not_found"
+      ? `Моделі ${model} в Anthropic немає або ключ її не бачить. ${modelChoicesHelp(deps.modelPrices.models())}`
+      : `Модель ${model} не пройшла пробний запит, лишаю стару. ${probe.message.slice(0, 500)}`;
+  await ctx.reply(text, { reply_to_message_id: action.replyTo });
+  return false;
 }
 
 function runEvolutionStep(ctx: Context, chatId: number, replyTo: number, deps: ExecuteDeps): void {
@@ -365,15 +402,41 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
     case "set_chat_model": {
       const model = resolveModel(action.model);
       if (!model) {
-        await ctx.reply(`Не знаю такої моделі. ${modelChoicesHelp()}`, {
+        await ctx.reply(`Не знаю такої моделі. ${modelChoicesHelp(deps.modelPrices.models())}`, {
           reply_to_message_id: action.replyTo,
         });
         return;
       }
+      // Модель без ціни бачимо вперше: спершу перевіряємо, що вона відповідає.
+      const isNew = deps.modelPrices.get(model) === null;
+      if (isNew && !(await probeNewModel(ctx, action, model, deps))) return;
       deps.chatSettings.setModel(action.chatId, model, ctx.from?.id ?? null);
-      await ctx.reply(`Тепер у цьому чаті відповідаю через ${model}.`, {
-        reply_to_message_id: action.replyTo,
+      await ctx.reply(
+        `Тепер у цьому чаті відповідаю через ${model}.${isNew ? " Ціни цієї моделі ще не знаю, зараз гляну." : ""}`,
+        { reply_to_message_id: action.replyTo },
+      );
+      if (isNew) {
+        await invokePriceLookup(ctx, action.replyTo, {
+          ...deps.invokeLlmDeps,
+          modelPrices: deps.modelPrices,
+        });
+      }
+      return;
+    }
+    case "lookup_model_price":
+      await invokePriceLookup(ctx, action.replyTo, {
+        ...deps.invokeLlmDeps,
+        modelPrices: deps.modelPrices,
       });
+      return;
+    case "set_model_price": {
+      const model = deps.chatSettings.getModel(action.chatId) ?? deps.defaultModel;
+      const price = { input: action.input, output: action.output, cacheRead: action.cacheRead };
+      const updated = deps.modelPrices.set(model, price, ctx.from?.id ?? null);
+      await ctx.reply(
+        `${updated ? "Оновила" : "Записала"} ціну ${model}: ${formatPrice(price)}. Діє для нових викликів.`,
+        { reply_to_message_id: action.replyTo },
+      );
       return;
     }
     case "reset_chat_model": {
@@ -415,10 +478,13 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
     }
     case "set_digest_model": {
       const model = resolveModel(action.model);
-      if (!model) {
-        await ctx.reply(`Не знаю такої моделі. ${modelChoicesHelp()}`, {
-          reply_to_message_id: action.replyTo,
-        });
+      if (!model || deps.modelPrices.get(model) === null) {
+        await ctx.reply(
+          `Для дайджесту беру лише моделі, ціну яких знаю. ${modelChoicesHelp(deps.modelPrices.models())}`,
+          {
+            reply_to_message_id: action.replyTo,
+          },
+        );
         return;
       }
       deps.chatSettings.setDigestModel(action.chatId, model, ctx.from?.id ?? null);

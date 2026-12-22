@@ -2,7 +2,6 @@ import type { Logger } from "../logger.js";
 import type { LlmCallStore } from "../storage/llm-calls.js";
 import type { PhotoDescriptionStore } from "../storage/photo-descriptions.js";
 import type { LlmClient } from "./anthropic.js";
-import { calculateCost } from "./pricing.js";
 import { PHOTO_DESCRIBE_PROMPT } from "./prompts.js";
 import type { PhotoFetcher } from "./telegram-photos.js";
 
@@ -74,12 +73,7 @@ export function makePhotoDescriber(deps: PhotoDescriberDeps): PhotoDescriber {
         deps.model,
         DESCRIBE_MAX_TOKENS,
       );
-      const cost = calculateCost(deps.model, {
-        inputTokens: reply.inputTokens,
-        outputTokens: reply.outputTokens,
-        cacheReadTokens: reply.cacheReadTokens,
-        cacheWriteTokens: reply.cacheWriteTokens,
-      });
+      const cost = deps.llmCallStore.costOf(deps.model, reply);
       deps.llmCallStore.record({
         ...record,
         status: "ok",

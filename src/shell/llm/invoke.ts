@@ -20,7 +20,6 @@ import { buildLlmRequest, type RecentMessage } from "./context.js";
 import type { PhotoDescriber } from "./describe-photo.js";
 import { checkLimits } from "./limits.js";
 import { displayWithHandle } from "./names.js";
-import { calculateCost } from "./pricing.js";
 import { collectChatProfiles } from "./profiles.js";
 import { CHAT_SEARCH_TOOL, chatSearchTool, makeChatSearchHandler } from "./recall.js";
 import type { FetchedPhoto, PhotoFetcher } from "./telegram-photos.js";
@@ -523,13 +522,7 @@ export async function invokeLlmReply(
               },
             )
           : await deps.llmClient.reply(system, userMessage, model, deps.replyMaxTokens);
-      const cost = calculateCost(model, {
-        inputTokens: reply.inputTokens,
-        outputTokens: reply.outputTokens,
-        cacheReadTokens: reply.cacheReadTokens,
-        cacheWriteTokens: reply.cacheWriteTokens,
-        webSearchRequests: reply.webSearchRequests ?? 0,
-      });
+      const cost = deps.llmCallStore.costOf(model, reply);
 
       deps.llmCallStore.record({
         ...baseRecord,

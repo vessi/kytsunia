@@ -4,8 +4,9 @@ import { loadConfig } from "../src/config.js";
 import { makeLlmClient } from "../src/shell/llm/anthropic.js";
 import { buildLlmRequest } from "../src/shell/llm/context.js";
 import { buildPersonaPrompt } from "../src/shell/llm/prompts.js";
-import { calculateCost } from "../src/shell/llm/pricing.js";
 import { createLogger } from "../src/shell/logger.js";
+import { openDb } from "../src/shell/storage/db.js";
+import { makeLlmCallStore } from "../src/shell/storage/llm-calls.js";
 
 const InputSchema = z.object({
   id: z.string(),
@@ -39,6 +40,8 @@ if (!existsSync(inputsPath)) {
 const inputs = InputsFileSchema.parse(JSON.parse(readFileSync(inputsPath, "utf-8")));
 
 const client = makeLlmClient(config.ANTHROPIC_API_KEY);
+// Ціни моделей живуть у базі бота.
+const { costOf } = makeLlmCallStore(openDb(config.DB_PATH, log));
 
 // Той самий промпт, що й у проді, — інакше eval міряє не те.
 const persona = buildPersonaPrompt({
@@ -100,13 +103,7 @@ for (const item of inputs) {
   for (let run = 1; run <= runs; run++) {
     try {
       const reply = await client.reply(system, userMessage, config.LLM_MODEL);
-      const cost =
-        calculateCost(config.LLM_MODEL, {
-          inputTokens: reply.inputTokens,
-          outputTokens: reply.outputTokens,
-          cacheReadTokens: reply.cacheReadTokens,
-          cacheWriteTokens: reply.cacheWriteTokens,
-        }) ?? 0;
+      const cost = costOf(config.LLM_MODEL, reply) ?? 0;
       totalCost += cost;
       totalOutputTokens += reply.outputTokens;
       totalReplies += 1;

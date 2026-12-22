@@ -41,6 +41,24 @@ function unsafeNameReply(input: MessageInput): Action {
   };
 }
 
+/**
+ * «4/20/0.2», «$4 / $20 / $0,2», «4 20 0.2» → ціни. Порядок перевіряємо: вихід
+ * завжди дорожчий за вхід, а читання кешу дешевше, тож переплутані числа не
+ * зіпсують звіт мовчки.
+ */
+function parseModelPrice(arg: string): { input: number; output: number; cacheRead: number } | null {
+  const num = String.raw`\$?(\d+(?:[.,]\d+)?)`;
+  const m = new RegExp(String.raw`^${num}(?:\s*/\s*|\s+)${num}(?:\s*/\s*|\s+)${num}$`).exec(arg);
+  if (!m) return null;
+  const [input, output, cacheRead] = m.slice(1).map((n) => Number(n.replace(",", "."))) as [
+    number,
+    number,
+    number,
+  ];
+  if (cacheRead <= 0 || cacheRead >= input || input >= output) return null;
+  return { input, output, cacheRead };
+}
+
 export const fixedRules: FixedRule[] = [
   {
     // Лише голе «Кицюня!» як усе повідомлення. «Дякую, Кицюня!» чи «Кицюня!
@@ -404,6 +422,31 @@ export const fixedRules: FixedRule[] = [
         return [{ kind: "reset_chat_model", ...base }];
       }
       return [{ kind: "set_chat_model", ...base, model: arg }];
+    },
+  },
+  {
+    // «Кицюня, ціна моделі» — подивитись ціну моделі цього чату в Anthropic;
+    // «Кицюня, ціна моделі 4/20/0.2» — записати в таблицю (вхід / вихід /
+    // читання кешу, USD за мільйон токенів). Admin only.
+    name: "model_price",
+    pattern: /(К|к)ицюн(я|ю|е|і), ціна моделі(?:\s*[!?.]*$|[\s:]+(.+?)[\s!?.]*$)/i,
+    produce: (input, match, state) => {
+      if (state.policy.adminUserId !== input.senderId) return null;
+      const arg = match[3]?.trim() ?? "";
+      if (!arg) return [{ kind: "lookup_model_price", replyTo: input.messageId }];
+      const price = parseModelPrice(arg);
+      if (!price) {
+        return [
+          {
+            kind: "reply_text",
+            text: "Три числа через слеш: вхід/вихід/читання кешу, у доларах за мільйон токенів. Наприклад: «Кицюня, ціна моделі 4/20/0.2».",
+            replyTo: input.messageId,
+          },
+        ];
+      }
+      return [
+        { kind: "set_model_price", replyTo: input.messageId, chatId: input.chatId, ...price },
+      ];
     },
   },
   {

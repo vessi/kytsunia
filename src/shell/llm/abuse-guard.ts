@@ -3,7 +3,6 @@ import type { Logger } from "../logger.js";
 import type { AbuseStore } from "../storage/abuse.js";
 import type { LlmCallStore } from "../storage/llm-calls.js";
 import type { LlmClient } from "./anthropic.js";
-import { calculateCost } from "./pricing.js";
 import { ABUSE_PROMPT } from "./prompts.js";
 
 /**
@@ -89,12 +88,7 @@ export function makeAbuseGuard(deps: AbuseGuardDeps): AbuseGuard {
           deps.model,
           ABUSE_MAX_TOKENS,
         );
-        const cost = calculateCost(deps.model, {
-          inputTokens: reply.inputTokens,
-          outputTokens: reply.outputTokens,
-          cacheReadTokens: reply.cacheReadTokens,
-          cacheWriteTokens: reply.cacheWriteTokens,
-        });
+        const cost = deps.llmCallStore.costOf(deps.model, reply);
         deps.llmCallStore.record({
           ...record,
           status: "ok",

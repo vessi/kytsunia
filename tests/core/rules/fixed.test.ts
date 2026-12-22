@@ -1459,3 +1459,51 @@ describe("fixedRules: register names with regex characters", () => {
     });
   });
 });
+
+describe("fixedRules: model_price", () => {
+  const admin = buildState({ policy: { adminUserId: 300 } });
+  const set = { kind: "set_model_price", replyTo: 100, chatId: 200 };
+
+  // Через увесь список правил: заодно видно, що команди про модель не перехоплюють одна одну.
+  function first(text: string, state = admin) {
+    const input = buildInput({ text });
+    for (const rule of fixedRules) {
+      const m = rule.pattern.exec(text);
+      const actions = m && rule.produce(input, m, state);
+      if (actions) return actions;
+    }
+    return null;
+  }
+
+  it("looks the price up without an argument", () => {
+    for (const text of ["Кицюня, ціна моделі", "кицюню, ціна моделі?"]) {
+      expect(first(text)).toEqual([{ kind: "lookup_model_price", replyTo: 100 }]);
+    }
+  });
+
+  it("parses the price in the usual spellings", () => {
+    for (const arg of ["4/20/0.2", "$4 / $20 / $0,2", "4 20 0.2", ": 4/20/0.2."]) {
+      expect(first(`Кицюня, ціна моделі ${arg}`)).toEqual([
+        { ...set, input: 4, output: 20, cacheRead: 0.2 },
+      ]);
+    }
+  });
+
+  it("explains the format instead of saving nonsense", () => {
+    for (const arg of ["4/20", "20/4/0.2", "4/20/5", "4/20/0", "дайджесту", "opus 4/20/0.2"]) {
+      expect(first(`Кицюня, ціна моделі ${arg}`)).toEqual([
+        expect.objectContaining({ kind: "reply_text" }),
+      ]);
+    }
+  });
+
+  it("does not cross with the other model commands", () => {
+    expect(first("Кицюня, модель")?.[0]?.kind).toBe("show_chat_model");
+    expect(first("Кицюня, модель claude-opus-5-6")?.[0]?.kind).toBe("set_chat_model");
+    expect(first("Кицюня, модель дайджесту haiku")?.[0]?.kind).toBe("set_digest_model");
+  });
+
+  it("falls through to the model for non-admins", () => {
+    expect(first("Кицюня, ціна моделі 4/20/0.2", buildState())).toBeNull();
+  });
+});

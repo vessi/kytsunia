@@ -17,7 +17,6 @@ import { formatKyivDate, formatKyivTime } from "../time.js";
 import type { TypingStarter } from "../typing.js";
 import type { LlmClient, SystemBlock } from "./anthropic.js";
 import { checkLimits } from "./limits.js";
-import { calculateCost } from "./pricing.js";
 import { collectChatProfiles, type ProfileEntry, renderProfilesBlock } from "./profiles.js";
 import { withSpecialInstructions } from "./prompts.js";
 
@@ -290,12 +289,7 @@ export async function invokeDigest(
 
   try {
     const reply = await deps.llmClient.reply(system, userMessage, model, DIGEST_MAX_TOKENS);
-    const cost = calculateCost(model, {
-      inputTokens: reply.inputTokens,
-      outputTokens: reply.outputTokens,
-      cacheReadTokens: reply.cacheReadTokens,
-      cacheWriteTokens: reply.cacheWriteTokens,
-    });
+    const cost = deps.llmCallStore.costOf(model, reply);
 
     deps.llmCallStore.record({
       ...baseRecord,

@@ -11,7 +11,6 @@ import { formatKyivNow, startOfKyivDay } from "../time.js";
 import type { CacheTtl, LlmClient, SystemBlock } from "./anthropic.js";
 import { renderTranscript } from "./digest.js";
 import { checkLimits } from "./limits.js";
-import { calculateCost } from "./pricing.js";
 import { collectChatProfiles, renderProfilesBlock } from "./profiles.js";
 import {
   CHIME_PROMPT,
@@ -113,12 +112,7 @@ export async function invokeChime(ctx: Context, chatId: number, deps: ChimeDeps)
       model,
       deps.replyMaxTokens,
     );
-    const cost = calculateCost(model, {
-      inputTokens: reply.inputTokens,
-      outputTokens: reply.outputTokens,
-      cacheReadTokens: reply.cacheReadTokens,
-      cacheWriteTokens: reply.cacheWriteTokens,
-    });
+    const cost = deps.llmCallStore.costOf(model, reply);
     deps.llmCallStore.record({
       ...record,
       status: "ok",

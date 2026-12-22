@@ -10,6 +10,7 @@ import type {
 } from "../../../src/shell/llm/anthropic.js";
 import { type InvokeLlmDeps, invokeLlmReply, withSources } from "../../../src/shell/llm/invoke.js";
 import type { PhotoFetcher } from "../../../src/shell/llm/telegram-photos.js";
+import { makeLlmCallStore } from "../../../src/shell/storage/llm-calls.js";
 import { makeMessageAppender } from "../../../src/shell/storage/messages.js";
 import { openTestDb } from "../../helpers/db.js";
 
@@ -76,6 +77,7 @@ function makeBaseDeps(overrides: Partial<InvokeLlmDeps> = {}): InvokeLlmDeps {
     checkUserRate: vi.fn().mockReturnValue({ used: 0, limit: 100, allowed: true }),
     checkGlobalRate: vi.fn().mockReturnValue({ used: 0, cap: 1000, allowed: true }),
     usageSummary: vi.fn(),
+    costOf: makeLlmCallStore(db).costOf,
     countChatDigestsToday: vi.fn(() => 0),
   };
   const regularsStore = {
@@ -529,6 +531,7 @@ describe("invokeLlmReply: vision", () => {
         checkUserRate: vi.fn().mockReturnValue({ used: 0, limit: 100, allowed: true }),
         checkGlobalRate: vi.fn().mockReturnValue({ used: 100, cap: 100, allowed: false }),
         usageSummary: vi.fn(),
+        costOf: vi.fn(() => null),
       },
     });
     dbsToClose.push(deps.db);
@@ -974,6 +977,7 @@ describe("invokeLlmReply: web search", () => {
         checkUserRate: vi.fn().mockReturnValue({ used: 13, limit: 15, allowed: true }),
         checkGlobalRate: vi.fn().mockReturnValue({ used: 0, cap: 1000, allowed: true }),
         usageSummary: vi.fn(),
+        costOf: vi.fn(() => null),
       },
     });
     await invokeLlmReply(ctx, 999, deps, SEARCH);
@@ -995,6 +999,7 @@ describe("invokeLlmReply: web search", () => {
         checkUserRate: vi.fn().mockReturnValue({ used: 13, limit: 15, allowed: true }),
         checkGlobalRate: vi.fn().mockReturnValue({ used: 0, cap: 1000, allowed: true }),
         usageSummary: vi.fn(),
+        costOf: vi.fn(() => null),
       },
     });
     await invokeLlmReply(ctx, 999, deps);
@@ -1016,6 +1021,7 @@ describe("invokeLlmReply: web search", () => {
         checkUserRate: vi.fn().mockReturnValue({ used: 0, limit: 15, allowed: true }),
         checkGlobalRate: vi.fn().mockReturnValue({ used: 998, cap: 1000, allowed: true }),
         usageSummary: vi.fn(),
+        costOf: vi.fn(() => null),
       },
     });
     await invokeLlmReply(ctx, 999, deps, SEARCH);
@@ -1610,6 +1616,7 @@ describe("invokeLlmReply: typing indicator", () => {
           checkUserRate: vi.fn().mockReturnValue({ used: 100, limit: 100, allowed: false }),
           checkGlobalRate: vi.fn().mockReturnValue({ used: 0, cap: 1000, allowed: true }),
           usageSummary: vi.fn(),
+          costOf: vi.fn(() => null),
         },
       }),
     );
@@ -1630,6 +1637,7 @@ describe("invokeLlmReply: typing indicator", () => {
           checkUserRate: vi.fn().mockReturnValue({ used: 100, limit: 100, allowed: false }),
           checkGlobalRate: vi.fn().mockReturnValue({ used: 0, cap: 1000, allowed: true }),
           usageSummary: vi.fn(),
+          costOf: vi.fn(() => null),
         },
       }),
     );

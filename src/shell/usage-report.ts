@@ -62,9 +62,18 @@ export function formatUsageReport(r: UsageReportInput): string {
     lines.push(`Помилок: ${p.errors}, відмов по ліміту: ${p.rateLimited}`);
   }
 
+  const unpriced = p.byModel.filter((m) => m.unpriced > 0);
+  if (unpriced.length > 0) {
+    const list = unpriced.map((m) => `${m.model} (${calls(m.unpriced)})`).join(", ");
+    lines.push(`Без ціни, у суму не входять: ${list}. Задати: «Кицюня, ціна моделі».`);
+  }
+
   if (p.byModel.length > 1) {
     lines.push("", "По моделях:");
-    for (const m of p.byModel) lines.push(`${m.model}: ${calls(m.calls)}, ${usd(m.costUsd)}`);
+    for (const m of p.byModel) {
+      const cost = m.unpriced === m.calls ? "ціна невідома" : usd(m.costUsd);
+      lines.push(`${m.model}: ${calls(m.calls)}, ${cost}`);
+    }
   }
 
   if (p.byChat.length > 0) {

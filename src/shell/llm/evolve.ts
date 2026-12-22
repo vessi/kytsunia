@@ -9,7 +9,6 @@ import { getRecentMessages, type MessageAppender } from "../storage/messages.js"
 import type { RegularsStore } from "../storage/regulars.js";
 import type { CacheTtl, LlmClient, SystemBlock } from "./anthropic.js";
 import { renderTranscript } from "./digest.js";
-import { calculateCost } from "./pricing.js";
 import { OPSEC_PATTERN } from "./profile-refresh.js";
 import { collectChatProfiles, renderProfilesBlock } from "./profiles.js";
 import { EVOLVE_OPSEC_REWRITE_NOTE, EVOLVE_PROMPT, renderInstructionsBlock } from "./prompts.js";
@@ -252,14 +251,8 @@ async function step(
 
   const generate = async (message: string) => {
     const reply = await deps.llmClient.reply(system, message, deps.model, deps.maxTokens);
-    const cost =
-      calculateCost(deps.model, {
-        inputTokens: reply.inputTokens,
-        outputTokens: reply.outputTokens,
-        cacheReadTokens: reply.cacheReadTokens,
-        cacheWriteTokens: reply.cacheWriteTokens,
-      }) ?? 0;
-    totalCost += cost;
+    const cost = deps.llmCallStore.costOf(deps.model, reply);
+    totalCost += cost ?? 0;
     deps.llmCallStore.record({
       ...record,
       status: "ok",
@@ -267,7 +260,7 @@ async function step(
       outputTokens: reply.outputTokens,
       cacheReadTokens: reply.cacheReadTokens,
       cacheWriteTokens: reply.cacheWriteTokens,
-      costUsd: cost,
+      ...(cost !== null ? { costUsd: cost } : {}),
     });
     return reply;
   };

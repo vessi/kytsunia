@@ -3,7 +3,6 @@ import type { Db } from "../storage/db.js";
 import type { LlmCallStore } from "../storage/llm-calls.js";
 import type { RegularsStore } from "../storage/regulars.js";
 import type { LlmClient } from "./anthropic.js";
-import { calculateCost } from "./pricing.js";
 import { PROFILE_GENERATOR_PROMPT, PROFILE_OPSEC_REWRITE_NOTE } from "./prompts.js";
 
 // 100–250 слів українською ≈ 600–800 токенів; даємо запас, щоб не обрізало.
@@ -211,14 +210,8 @@ export async function refreshProfiles(
           opts.model,
           PROFILE_MAX_TOKENS,
         );
-        const cost =
-          calculateCost(opts.model, {
-            inputTokens: reply.inputTokens,
-            outputTokens: reply.outputTokens,
-            cacheReadTokens: reply.cacheReadTokens,
-            cacheWriteTokens: reply.cacheWriteTokens,
-          }) ?? 0;
-        result.totalCostUsd += cost;
+        const cost = deps.llmCallStore.costOf(opts.model, reply);
+        result.totalCostUsd += cost ?? 0;
         deps.llmCallStore.record({
           ...record,
           status: "ok",
@@ -226,9 +219,9 @@ export async function refreshProfiles(
           outputTokens: reply.outputTokens,
           cacheReadTokens: reply.cacheReadTokens,
           cacheWriteTokens: reply.cacheWriteTokens,
-          costUsd: cost,
+          ...(cost !== null ? { costUsd: cost } : {}),
         });
-        return { text: reply.text, cost };
+        return { text: reply.text, cost: cost ?? 0 };
       };
 
       let { text, cost } = await generate(userMessage);

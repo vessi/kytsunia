@@ -11,10 +11,14 @@ export type LlmReply = {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  // Частина cacheWriteTokens із TTL 1h: вона дорожча за пʼятихвилинну.
+  cacheWrite1hTokens?: number;
   // Optional: справжній клієнт заповнює завжди, фейкові клієнти в тестах можуть пропускати.
   webSearchRequests?: number;
   sources?: ReplySource[];
   stopReason?: string | null;
+  // Скільки сторінок web_fetch справді прочитав; невдалі спроби не рахуються.
+  pagesFetched?: number;
   // Скільки разів модель викликала клієнтські інструменти (chat_search тощо).
   toolCalls?: number;
 };
@@ -90,6 +94,17 @@ export function webSearchTool(maxUses: number): Anthropic.WebSearchTool20250305 
   };
 }
 
+/** Читання сторінки за адресою, яка вже є в розмові, лише з одного домену. */
+export function webFetchTool(domain: string): Anthropic.WebFetchTool20250910 {
+  return {
+    type: "web_fetch_20250910",
+    name: "web_fetch",
+    max_uses: 2,
+    allowed_domains: [domain],
+    max_content_tokens: 20_000,
+  };
+}
+
 /**
  * Витягує фінальну відповідь із content.
  *
@@ -150,7 +165,15 @@ export function makeLlmClientFrom(create: CreateMessage): LlmClient {
       const messages: Anthropic.MessageParam[] = [{ role: "user", content: userMessage }];
       const handlers = options?.toolHandlers ?? {};
       const maxRounds = options?.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
-      const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, webSearch: 0 };
+      const usage = {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        cacheWrite1h: 0,
+        webSearch: 0,
+      };
+      let pagesFetched = 0;
       let toolCalls = 0;
 
       for (let round = 0; ; round++) {
@@ -170,7 +193,13 @@ export function makeLlmClientFrom(create: CreateMessage): LlmClient {
         usage.output += response.usage.output_tokens;
         usage.cacheRead += response.usage.cache_read_input_tokens ?? 0;
         usage.cacheWrite += response.usage.cache_creation_input_tokens ?? 0;
+        usage.cacheWrite1h += response.usage.cache_creation?.ephemeral_1h_input_tokens ?? 0;
         usage.webSearch += response.usage.server_tool_use?.web_search_requests ?? 0;
+
+        pagesFetched += response.content.filter(
+          (block) =>
+            block.type === "web_fetch_tool_result" && block.content.type === "web_fetch_result",
+        ).length;
 
         const toolUses = response.content.filter(
           (block): block is Anthropic.ToolUseBlock => block.type === "tool_use",
@@ -183,9 +212,11 @@ export function makeLlmClientFrom(create: CreateMessage): LlmClient {
             outputTokens: usage.output,
             cacheReadTokens: usage.cacheRead,
             cacheWriteTokens: usage.cacheWrite,
+            cacheWrite1hTokens: usage.cacheWrite1h,
             webSearchRequests: usage.webSearch,
             sources,
             stopReason: response.stop_reason,
+            pagesFetched,
             toolCalls,
           };
         }

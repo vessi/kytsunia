@@ -130,6 +130,34 @@ describe("makeLlmClientFrom: client tool loop", () => {
     return { create, calls };
   }
 
+  it("reports how many cache-write tokens were hour-long", async () => {
+    const { create } = fakeCreate([
+      message([text("ok")], "end_turn", {
+        cache_creation_input_tokens: 300,
+        cache_creation: { ephemeral_1h_input_tokens: 200, ephemeral_5m_input_tokens: 100 },
+      }),
+    ]);
+    const reply = await makeLlmClientFrom(create).reply("SYS", "привіт", "m");
+    expect(reply).toMatchObject({ cacheWriteTokens: 300, cacheWrite1hTokens: 200 });
+  });
+
+  it("counts only pages that web_fetch actually read", async () => {
+    const page = (content: Record<string, unknown>) => ({ type: "web_fetch_tool_result", content });
+    const { create } = fakeCreate([
+      message(
+        [
+          page({ type: "web_fetch_tool_result_error", error_code: "url_not_accessible" }),
+          page({ type: "web_fetch_result", url: "https://platform.claude.com/x" }),
+          text("Готово."),
+        ],
+        "end_turn",
+      ),
+    ]);
+    const reply = await makeLlmClientFrom(create).reply("SYS", "ціна?", "m");
+    expect(reply.pagesFetched).toBe(1);
+    expect(reply.text).toBe("Готово.");
+  });
+
   it("runs the handler, feeds the result back and returns the final text with summed usage", async () => {
     const { create, calls } = fakeCreate([
       message([text("Гляну."), useSearch("tu_1", "сінабон")], "tool_use", {

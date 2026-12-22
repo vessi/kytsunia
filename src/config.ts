@@ -157,6 +157,20 @@ const envSchema = z.object({
   // Вихідний бюджет кроку. Українська токенізується дорого: 200 слів шару
   // плюс репліка — це вже понад тисячу токенів, 1500 обрізало відповідь.
   KYTSUNIA_EVOLVE_MAX_TOKENS: envValue(z.coerce.number().int().positive().default(4000)),
+  // Веб-інтерфейс («Моя Кицюня» і адмінка) у тому самому процесі. Слухає
+  // лише localhost: назовні — через HTTPS-проксі (Caddy, nginx, Cloudflare Tunnel).
+  WEB_ENABLED: envValue(
+    z
+      .string()
+      .default("false")
+      .transform((v) => v === "true" || v === "1"),
+  ),
+  WEB_HOST: envValue(z.string().default("127.0.0.1")),
+  WEB_PORT: envValue(z.coerce.number().int().min(1).max(65535).default(8787)),
+  // Публічна адреса, напр. https://kytsunia.example.com: потрібна Login Widget.
+  WEB_PUBLIC_URL: envValue(z.string().url().optional()),
+  // Ключ підпису cookie-сесій, обовʼязковий при WEB_ENABLED: `openssl rand -hex 32`.
+  WEB_SESSION_SECRET: envValue(z.string().min(32).optional()),
 });
 
 export type Config = z.infer<typeof envSchema>;
@@ -168,6 +182,11 @@ export function loadConfig(): Config {
     for (const [key, errors] of Object.entries(parsed.error.flatten().fieldErrors)) {
       console.error(`  ${key}: ${(errors ?? []).join(", ")}`);
     }
+    process.exit(1);
+  }
+  if (parsed.data.WEB_ENABLED && parsed.data.WEB_SESSION_SECRET === undefined) {
+    console.error("Invalid configuration:");
+    console.error("  WEB_SESSION_SECRET: обовʼязковий (≥32 символи), коли WEB_ENABLED=true");
     process.exit(1);
   }
   return parsed.data;

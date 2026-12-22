@@ -9,7 +9,6 @@ import type { TypingStarter } from "../typing.js";
 import type { CacheTtl, LlmClient, SystemBlock } from "./anthropic.js";
 import { checkLimits } from "./limits.js";
 import { displayWithHandle } from "./names.js";
-import { calculateCost } from "./pricing.js";
 import { ROSTER_PROMPT, renderInstructionsBlock } from "./prompts.js";
 
 // Три речення на людину ≈ 100 токенів; на 20 людей — 2k тексту, а роздуми
@@ -122,12 +121,7 @@ export async function invokeRoster(
   const stopTyping = deps.startTyping(ctx);
   try {
     const reply = await deps.llmClient.reply(system, userMessage, model, ROSTER_MAX_TOKENS);
-    const cost = calculateCost(model, {
-      inputTokens: reply.inputTokens,
-      outputTokens: reply.outputTokens,
-      cacheReadTokens: reply.cacheReadTokens,
-      cacheWriteTokens: reply.cacheWriteTokens,
-    });
+    const cost = deps.llmCallStore.costOf(model, reply);
     deps.llmCallStore.record({
       ...baseRecord,
       status: "ok",

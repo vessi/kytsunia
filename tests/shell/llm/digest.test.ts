@@ -201,6 +201,7 @@ describe("invokeDigest", () => {
         checkUserRate: vi.fn().mockReturnValue({ used: 0, limit: 15, allowed: true }),
         checkGlobalRate: vi.fn().mockReturnValue({ used: 0, cap: 150, allowed: true }),
         usageSummary: vi.fn(),
+        costOf: vi.fn(() => null),
       },
       db,
       model: "claude-sonnet-5",
@@ -561,6 +562,7 @@ describe("invokeDigest", () => {
         checkUserRate: vi.fn().mockReturnValue({ used: 13, limit: 15, allowed: true }),
         checkGlobalRate: vi.fn().mockReturnValue({ used: 0, cap: 150, allowed: true }),
         usageSummary: vi.fn(),
+        costOf: vi.fn(() => null),
       },
     });
     seed(10);
@@ -584,6 +586,7 @@ describe("invokeDigest", () => {
         checkUserRate: vi.fn().mockReturnValue({ used: 0, limit: 15, allowed: true }),
         checkGlobalRate: vi.fn().mockReturnValue({ used: 149, cap: 150, allowed: true }),
         usageSummary: vi.fn(),
+        costOf: vi.fn(() => null),
       },
     });
     seed(10);
@@ -606,6 +609,7 @@ describe("invokeDigest", () => {
         checkUserRate: vi.fn().mockReturnValue({ used: 0, limit: null, allowed: true }),
         checkGlobalRate: vi.fn().mockReturnValue({ used: 0, cap: 150, allowed: true }),
         usageSummary: vi.fn(),
+        costOf: vi.fn(() => null),
       },
     });
     seed(10);

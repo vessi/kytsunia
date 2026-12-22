@@ -75,6 +75,7 @@ function makeDeps(
       checkUserRate: vi.fn().mockReturnValue({ used: 0, limit: 15, allowed: true }),
       checkGlobalRate: vi.fn().mockReturnValue({ used: 0, cap: 150, allowed: true }),
       usageSummary: vi.fn(),
+      costOf: vi.fn(() => null),
     },
     regularsStore: {
       upsert: vi.fn(),

@@ -39,6 +39,7 @@ import { makeIgnoredUsersStore } from "./shell/storage/ignored.js";
 import { makeInstructionStore } from "./shell/storage/instructions.js";
 import { makeLlmCallStore } from "./shell/storage/llm-calls.js";
 import { makeMessageAppender, makeMessageEditor } from "./shell/storage/messages.js";
+import { makeModelPriceStore } from "./shell/storage/model-prices.js";
 import { makeOptOutsStore } from "./shell/storage/opt-outs.js";
 import { makePhotoCacheStore } from "./shell/storage/photo-cache.js";
 import { makePhotoDescriptionStore } from "./shell/storage/photo-descriptions.js";
@@ -47,6 +48,9 @@ import { makeDynamicRuleStore } from "./shell/storage/rules.js";
 import { makeUsersStore } from "./shell/storage/users.js";
 import { executeActions, toMessageInput, withoutPhotos } from "./shell/telegram.js";
 import { startTyping } from "./shell/typing.js";
+import { makeAccess } from "./shell/web/access.js";
+import { makeWebQueries } from "./shell/web/queries.js";
+import { createWebApp, startWebServer, type WebServer } from "./shell/web/server.js";
 
 const APP_VERSION = (JSON.parse(readFileSync("package.json", "utf-8")) as { version: string })
   .version;
@@ -63,6 +67,7 @@ const optOutsStore = makeOptOutsStore(db);
 const instructionStore = makeInstructionStore(db);
 const ignoredUsersStore = makeIgnoredUsersStore(db);
 const chatSettings = makeChatSettingsStore(db);
+const modelPrices = makeModelPriceStore(db);
 const digestStore = makeDigestStore(db);
 const adaptationStore = makeAdaptationStore(db);
 const evolveState = makeEvolveState();
@@ -322,6 +327,45 @@ log.info(
 );
 
 const chatAdminsCache = makeChatAdminsCache(bot.api, log);
+
+// Веб-інтерфейс у тому самому процесі й на тій самій базі: стори читають
+// SQLite щоразу, тож зміна з вебу одразу видна боту і навпаки.
+let webServer: WebServer | null = null;
+if (config.WEB_ENABLED && config.WEB_SESSION_SECRET) {
+  const webApp = createWebApp({
+    botToken: config.BOT_TOKEN,
+    sessionSecret: config.WEB_SESSION_SECRET,
+    botUsername: bot.botInfo.username ?? null,
+    botUserId,
+    publicUrl: config.WEB_PUBLIC_URL ?? null,
+    access: makeAccess({
+      adminUserId: config.ADMIN_USER_ID,
+      chatAdmins: chatAdminsCache,
+      api: bot.api,
+      log,
+    }),
+    queries: makeWebQueries(db),
+    regulars: regularsStore,
+    optOuts: optOutsStore,
+    ignored: ignoredUsersStore,
+    abuse: abuseStore,
+    chatSettings,
+    instructions: instructionStore,
+    adaptations: adaptationStore,
+    llmCalls: llmCallStore,
+    settings: {
+      profileThreshold: config.KYTSUNIA_PROFILE_THRESHOLD,
+      profileDays: config.KYTSUNIA_PROFILE_DAYS,
+      defaultModel: config.LLM_MODEL,
+      defaultDigestModel: config.KYTSUNIA_DIGEST_MODEL,
+      defaultDigestMaxCount: config.KYTSUNIA_DIGEST_MAX_COUNT,
+      defaultDailyLimit: config.DEFAULT_DAILY_LLM_LIMIT,
+      globalDailyCap: config.GLOBAL_DAILY_LLM_CAP,
+    },
+    log,
+  });
+  webServer = startWebServer(webApp, { host: config.WEB_HOST, port: config.WEB_PORT, log });
+}
 // Команди, для яких треба знати адмінів чату. Груба перевірка, точну робить core.
 const CHAT_ADMIN_COMMAND_RE =
   /(К|к)ицюн(я|ю|е|і), (не ігноруй|ігноруй|кого ігноруєш|онови профілі|забудь .+\.(гіф|стікер))/i;
@@ -428,6 +472,7 @@ bot.on("message", async (ctx) => {
         ignoredUsersStore,
         instructionStore,
         chatSettings,
+        modelPrices,
         defaultModel: config.LLM_MODEL,
         defaultDigestModel: config.KYTSUNIA_DIGEST_MODEL,
         profileRefresh: {
@@ -539,6 +584,7 @@ bot.catch((err) => {
 
 const shutdown = (signal: string) => {
   log.info({ signal }, "shutting down");
+  webServer?.close();
   bot.stop();
   db.close();
   process.exit(0);

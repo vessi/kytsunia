@@ -96,6 +96,17 @@ export type Action =
   | { kind: "show_chat_model"; replyTo: number; chatId: number }
   | { kind: "set_chat_model"; replyTo: number; chatId: number; model: string }
   | { kind: "reset_chat_model"; replyTo: number; chatId: number }
+  // Ціна поточної моделі чату: Кицюня дивиться її на сторінці Anthropic і каже
+  // адміну; записує в таблицю лише set_model_price (USD за мільйон токенів).
+  | { kind: "lookup_model_price"; replyTo: number }
+  | {
+      kind: "set_model_price";
+      replyTo: number;
+      chatId: number;
+      input: number;
+      output: number;
+      cacheRead: number;
+    }
   // Те саме для моделі дайджесту, окремо від моделі відповідей.
   | { kind: "show_digest_model"; replyTo: number; chatId: number }
   | { kind: "set_digest_model"; replyTo: number; chatId: number; model: string }

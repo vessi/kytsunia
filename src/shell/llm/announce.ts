@@ -5,7 +5,6 @@ import type { ChatSettingsStore } from "../storage/chat-settings.js";
 import type { ChatsStore } from "../storage/chats.js";
 import type { LlmCallStore } from "../storage/llm-calls.js";
 import type { CacheTtl, LlmClient, SystemBlock } from "./anthropic.js";
-import { calculateCost } from "./pricing.js";
 import { ANNOUNCE_PROMPT } from "./prompts.js";
 
 // Оголошення — кілька речень, не простирадло.
@@ -70,14 +69,8 @@ export async function announce(
           model,
           ANNOUNCE_MAX_TOKENS,
         );
-        const cost =
-          calculateCost(model, {
-            inputTokens: reply.inputTokens,
-            outputTokens: reply.outputTokens,
-            cacheReadTokens: reply.cacheReadTokens,
-            cacheWriteTokens: reply.cacheWriteTokens,
-          }) ?? 0;
-        result.costUsd += cost;
+        const cost = deps.llmCallStore.costOf(model, reply);
+        result.costUsd += cost ?? 0;
         deps.llmCallStore.record({
           ...record,
           status: "ok",
@@ -85,7 +78,7 @@ export async function announce(
           outputTokens: reply.outputTokens,
           cacheReadTokens: reply.cacheReadTokens,
           cacheWriteTokens: reply.cacheWriteTokens,
-          costUsd: cost,
+          ...(cost !== null ? { costUsd: cost } : {}),
         });
         text = reply.text.trim() || notes;
       } catch (err) {
