@@ -8,6 +8,7 @@ import type { InstructionStore } from "../storage/instructions.js";
 import type { LlmCallStore } from "../storage/llm-calls.js";
 import {
   getAnchoredRecentWindow,
+  getOwnRecentReplies,
   getRecentMessages,
   type MessageAppender,
   type RecentMessageRow,
@@ -110,6 +111,11 @@ const RATE_LIMIT_REPLIES = [
 
 // З пошуком у бюджет відповіді входять ще й запити до пошуку — додаємо зверху.
 const SEARCH_EXTRA_TOKENS = 512;
+
+// Скільки останніх власних реплік і за який час модель бачить завжди, навіть
+// коли вони випали з вікна історії.
+const OWN_REPLIES_COUNT = 5;
+const OWN_REPLIES_WINDOW_MS = 6 * 3600_000;
 
 // Більше двох посилань у чаті — вже простирадло.
 const MAX_SOURCES = 2;
@@ -377,6 +383,14 @@ export async function invokeLlmReply(
       deps.recentContextSize,
       replyTo,
     );
+    const inWindow = new Set(recentRows.map((r) => r.msgId));
+    const ownReplies = getOwnRecentReplies(
+      deps.db,
+      chatId,
+      deps.botUserId,
+      OWN_REPLIES_COUNT,
+      deps.now() - OWN_REPLIES_WINDOW_MS,
+    ).filter((r) => !inWindow.has(r.msgId));
     // Усі профілі чату, не лише авторів останніх повідомлень: інакше «що
     // думаєш про Олю?» приходить без Олі, щойно вона хвилину помовчала.
     const profiles = collectChatProfiles(deps.regularsStore, chatId, deps.botUserId);
@@ -491,6 +505,7 @@ export async function invokeLlmReply(
           : {}),
         cacheTtl: deps.cacheTtl,
         recentStableCount,
+        ownReplies,
       },
     );
 

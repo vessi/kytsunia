@@ -40,9 +40,9 @@ export type MessageKind = "text" | "animation" | "sticker" | "photo" | "forward"
 export type Action =
   | { kind: "react"; emoji: string }
   | { kind: "reply_text"; text: string; replyTo?: number }
-  | { kind: "send_animation"; chatId: number; fileId: string; replyTo?: number }
-  | { kind: "send_sticker"; chatId: number; fileId: string; replyTo?: number }
-  | { kind: "send_photo_url"; chatId: number; url: string; filename: string }
+  // name — слово, на яке гіфку чи стікер записали: з ним надіслане йде в історію.
+  | { kind: "send_animation"; chatId: number; fileId: string; replyTo?: number; name?: string }
+  | { kind: "send_sticker"; chatId: number; fileId: string; replyTo?: number; name?: string }
   | { kind: "send_message_to_chat"; chatId: number; text: string }
   // Вийти з чату chatId. replyChatId — звідки прийшла команда: якщо це той самий
   // чат, прощаємось у ньому; якщо інший (особисті з адміном) — звітуємо туди.

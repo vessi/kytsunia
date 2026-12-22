@@ -33,6 +33,8 @@ export type PhotoDescription = {
 export type DescribeOptions = {
   // false — тільки з кешу, модель не кликати (бюджет нових описів вичерпано).
   allowGenerate: boolean;
+  // Прохання до моделі, якщо це не звичайне фото (стікер, кадр гіфки).
+  request?: string;
 };
 
 export type PhotoDescriber = (
@@ -68,7 +70,7 @@ export function makePhotoDescriber(deps: PhotoDescriberDeps): PhotoDescriber {
         PHOTO_DESCRIBE_PROMPT,
         [
           { type: "image", source: { type: "base64", media_type: mime, data: fetched.base64 } },
-          { type: "text", text: "Опиши це фото." },
+          { type: "text", text: opts.request ?? "Опиши це фото." },
         ],
         deps.model,
         DESCRIBE_MAX_TOKENS,

@@ -34,7 +34,7 @@ describe("matchDynamic", () => {
       ignoredUserIds: new Set(),
     };
     const result = matchDynamic(buildInput("test.гіф"), state);
-    expect(result).toEqual([{ kind: "send_animation", chatId: 100, fileId: "FX" }]);
+    expect(result).toEqual([{ kind: "send_animation", chatId: 100, fileId: "FX", name: "test" }]);
   });
 
   it("matches a sticker rule and produces send_sticker", () => {
@@ -45,7 +45,7 @@ describe("matchDynamic", () => {
       ignoredUserIds: new Set(),
     };
     const result = matchDynamic(buildInput("wow.стікер"), state);
-    expect(result).toEqual([{ kind: "send_sticker", chatId: 100, fileId: "SX" }]);
+    expect(result).toEqual([{ kind: "send_sticker", chatId: 100, fileId: "SX", name: "wow" }]);
   });
 
   it("returns first match when multiple match", () => {

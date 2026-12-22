@@ -89,3 +89,91 @@ describe("match: commands vs the model", () => {
     ]);
   });
 });
+
+describe("match: removed commands", () => {
+  it("sends «де тривога?» to the model like any other address", () => {
+    expect(match(input({ text: "Кицюня, де тривога?" }), state())).toEqual([
+      { kind: "invoke_llm_reply", replyTo: 1 },
+    ]);
+  });
+});
+
+describe("match: commands without a comma", () => {
+  const ADMIN = 1;
+  const asAdmin = state({ policy: { botUserId: 9999, adminUserId: ADMIN } });
+  const kinds = (text: string, s = state(), senderId = 42) =>
+    match(input({ text, senderId }), s)?.map((a) => a.kind);
+
+  it.each([
+    ["Кицюня пошукай курс долара", "invoke_web_search"],
+    ["кицюня  пошукай курс долара", "invoke_web_search"],
+    ["Кицюня,пошукай курс долара", "invoke_web_search"],
+    ["Кицюня поищи курс долара", "invoke_web_search"],
+    ["Кицюня, знайди курс долара", "invoke_web_search"],
+    ["Кицюня загугли курс долара", "invoke_web_search"],
+    ["Кицюня фактчек: Київ заснували 482 року", "invoke_factcheck"],
+    ["Кицюня, факт чек: Київ заснували 482 року", "invoke_factcheck"],
+    ["Кицюня пригадай, що казала Оля", "invoke_chat_recall"],
+    ["Кицюня дайджест", "invoke_digest"],
+    ["Кицюня дайджест за 300", "invoke_digest"],
+    ["Кицюня дай дайджест за 300", "invoke_digest"],
+    ["Кицюня забудь мене", "opt_out_profile"],
+    ["Кицюня ти мене знаєш?", "report_opt_out_status"],
+  ])("%s → %s", (text, kind) => {
+    expect(kinds(text)).toEqual([kind]);
+  });
+
+  it.each([
+    "Кицюня модель гарна",
+    "Кицюня модель дайджесту дивна",
+    "Кицюня персона дуже цікава",
+    "Кицюня звіт написала гарний",
+    "Кицюня звіт",
+    "Кицюня еволюція це довго",
+    "Кицюня реакція 30",
+    "Кицюня ліміт дайджесту замалий",
+    "Кицюня ціна моделі висока",
+    "Кицюня спеціальна інструкція була смішна",
+    "Кицюня оголоси перемогу",
+    "Кицюня пробач, я погарячкував",
+    "Кицюня ігноруй його жарти",
+    "Кицюня дайджест робить погано",
+    "Кицюня фактчек робить погано",
+    "Кицюня ти мене знаєш краще за всіх",
+  ])("even for the admin «%s» is talk, not a command", (text) => {
+    expect(kinds(text, asAdmin, ADMIN)).toEqual(["invoke_llm_reply"]);
+  });
+
+  it("still requires the comma when the name is not at the start", () => {
+    expect(kinds("учора кицюня пошукай казала")).toEqual(["invoke_llm_reply"]);
+    expect(kinds("ну Кицюня, пошукай курс")).toEqual(["invoke_web_search"]);
+  });
+
+  it("lets an ignored user opt out without a comma", () => {
+    const ignored = state({ ignoredUserIds: new Set([42]) });
+    expect(kinds("Кицюня забудь мене", ignored)).toEqual(["opt_out_profile"]);
+    expect(kinds("Кицюня пошукай курс", ignored)).toBeUndefined();
+  });
+});
+
+describe("match: «нагадай»", () => {
+  const recall = (text: string) => match(input({ text }), state());
+
+  it.each([
+    ["Кицюня, нагадай, що казала Оля", "що казала Оля"],
+    ["Кицюня нагадай коли ми зустрічаємось", "коли ми зустрічаємось"],
+    ["Кицюня, нагадай мені, хто приніс торт", "хто приніс торт"],
+    ["Кицюня, нагадай яка була назва", "яка була назва"],
+  ])("%s → recall", (text, query) => {
+    expect(recall(text)).toEqual([{ kind: "invoke_chat_recall", replyTo: 1, query }]);
+  });
+
+  it.each([
+    "Кицюня, нагадай мені завтра",
+    "Кицюня, нагадай",
+    "Кицюня, нагадай якщо забуду",
+    "Кицюня, нагадай чимось себе",
+  ])("%s → the model", (text) => {
+    expect(recall(text)).toEqual([{ kind: "invoke_llm_reply", replyTo: 1 }]);
+  });
+});

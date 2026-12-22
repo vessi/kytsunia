@@ -16,10 +16,11 @@ function safeTest(pattern: string, text: string): boolean {
 export function matchDynamic(input: MessageInput, state: State): Action[] | null {
   for (const spec of state.dynamic) {
     if (safeTest(spec.pattern, input.text)) {
+      const name = spec.pattern.replace(/\.(гіф|стікер)$/, "");
       return [
         spec.type === "gif"
-          ? { kind: "send_animation", chatId: input.chatId, fileId: spec.fileId }
-          : { kind: "send_sticker", chatId: input.chatId, fileId: spec.fileId },
+          ? { kind: "send_animation", chatId: input.chatId, fileId: spec.fileId, name }
+          : { kind: "send_sticker", chatId: input.chatId, fileId: spec.fileId, name },
       ];
     }
   }

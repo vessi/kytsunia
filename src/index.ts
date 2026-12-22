@@ -368,7 +368,7 @@ if (config.WEB_ENABLED && config.WEB_SESSION_SECRET) {
 }
 // Команди, для яких треба знати адмінів чату. Груба перевірка, точну робить core.
 const CHAT_ADMIN_COMMAND_RE =
-  /(К|к)ицюн(я|ю|е|і), (не ігноруй|ігноруй|кого ігноруєш|онови профілі|забудь .+\.(гіф|стікер))/i;
+  /(К|к)ицюн(я|ю|е|і)(?:\s*,\s*|\s+)(не ігноруй|ігноруй|кого ігноруєш|онови профілі|забудь .+\.(гіф|стікер))/i;
 
 bot.on("message", async (ctx) => {
   const input = toMessageInput(ctx);
@@ -462,6 +462,7 @@ bot.on("message", async (ctx) => {
         insults,
         rng: Math.random,
         dynamicRuleStore,
+        editMessage,
         llmCallStore,
         defaultDailyLimit: config.DEFAULT_DAILY_LLM_LIMIT,
         invokeLlmDeps,

@@ -85,34 +85,6 @@ describe("fixedRules: human_or_computer", () => {
   });
 });
 
-describe("fixedRules: alerts_map", () => {
-  const rule = findRule("alerts_map");
-
-  it("matches with question mark", () => {
-    expect(rule.pattern.test("Кицюня, де тривога?")).toBe(true);
-  });
-
-  it("matches without question mark", () => {
-    expect(rule.pattern.test("Кицюня, де тривога")).toBe(true);
-  });
-
-  it("produces send_photo_url with alerts URL", () => {
-    const input = buildInput({ text: "Кицюня, де тривога?", chatId: 123 });
-    const m = rule.pattern.exec(input.text);
-    expect(m).not.toBeNull();
-    if (m) {
-      expect(rule.produce(input, m, buildState())).toEqual([
-        {
-          kind: "send_photo_url",
-          chatId: 123,
-          url: "https://alerts.com.ua/map.png",
-          filename: "alerts.png",
-        },
-      ]);
-    }
-  });
-});
-
 describe("fixedRules: discipline", () => {
   const rule = findRule("discipline");
 

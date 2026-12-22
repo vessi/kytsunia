@@ -257,6 +257,33 @@ export function getAnchoredRecentMessages(
   return getAnchoredRecentWindow(db, chatId, step, excludeMsgId).rows;
 }
 
+export type OwnReplyRow = {
+  msgId: number;
+  ts: number;
+  text: string;
+  replyToAuthorName: string | null;
+};
+
+/** Останні limit власних реплік бота від sinceTs, від старішої до новішої. */
+export function getOwnRecentReplies(
+  db: Db,
+  chatId: number,
+  botUserId: number,
+  limit: number,
+  sinceTs: number,
+): OwnReplyRow[] {
+  const rows = db
+    .prepare(
+      `SELECT msg_id AS msgId, ts, text, reply_to_author_name AS replyToAuthorName
+       FROM messages
+       WHERE chat_id = ? AND sender_id = ? AND ts >= ? AND text != ''
+       ORDER BY ts DESC, msg_id DESC
+       LIMIT ?`,
+    )
+    .all(chatId, botUserId, sinceTs, limit) as OwnReplyRow[];
+  return rows.reverse();
+}
+
 // Повнотекстовий пошук («Кицюня, пригадай …»).
 
 export type MessageSearchParams = {

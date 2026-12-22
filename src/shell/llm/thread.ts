@@ -1,4 +1,5 @@
 import type { Message } from "grammy/types";
+import { SENT_MEDIA_PREFIX } from "../sent-media.js";
 import type { Db } from "../storage/db.js";
 import { displayWithHandle } from "./names.js";
 
@@ -36,6 +37,8 @@ function marker(kind: string, hasPhoto: boolean): string {
 function describe(text: string, kind: string, hasPhoto: boolean): string {
   const m = marker(kind, hasPhoto);
   const t = text.trim();
+  // Надіслане правилом уже описане в тексті разом із типом.
+  if (t.startsWith(SENT_MEDIA_PREFIX)) return t;
   if (t && m) return `${m} ${t}`;
   return t || m;
 }
@@ -74,9 +77,11 @@ export function collectThread(
     WHERE chat_id = ? AND msg_id = ?
   `);
 
-  const newestFirst: ThreadMessage[] = [{ senderName: target.senderName, text: target.text }];
-
   const targetRow = stmt.get(chatId, target.messageId) as ThreadRow | undefined;
+  // Власний стікер чи гіфка: Telegram дає лише «[стікер]», а в базі є назва й опис.
+  const targetText = targetRow?.text?.startsWith(SENT_MEDIA_PREFIX) ? targetRow.text : target.text;
+  const newestFirst: ThreadMessage[] = [{ senderName: target.senderName, text: targetText }];
+
   let currentId = targetRow?.reply_to_id ?? null;
 
   while (currentId !== null && newestFirst.length < maxDepth) {

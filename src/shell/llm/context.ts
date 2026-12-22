@@ -1,4 +1,4 @@
-import { formatKyivNow } from "../time.js";
+import { formatKyivNow, formatKyivTime } from "../time.js";
 import type { CacheTtl, ImageContent, SystemBlock, UserContent } from "./anthropic.js";
 import { type ProfileEntry, renderProfilesBlock } from "./profiles.js";
 import { renderAdaptationBlock, renderInstructionsBlock } from "./prompts.js";
@@ -39,7 +39,26 @@ export type RequestOptions = {
   // новіші — у некешований хвіст, бо змінюються з кожною реплікою в чаті.
   // Не задано — кешується весь блок історії, як раніше.
   recentStableCount?: number;
+  // Власні недавні репліки, які вже випали з вікна історії: без них Кицюня
+  // заперечує сказане пів години тому. Ідуть у некешований хвіст.
+  ownReplies?: readonly OwnReply[];
 };
+
+export type OwnReply = { ts: number; text: string; replyToAuthorName: string | null };
+
+// Довгу відповідь досить упізнати за початком: повний текст пʼяти «простирадл»
+// коштував би більше за саме вікно.
+const OWN_REPLY_MAX_CHARS = 500;
+
+function renderOwnReplies(replies: readonly OwnReply[]): string {
+  const lines = replies.map((r) => {
+    const text =
+      r.text.length > OWN_REPLY_MAX_CHARS ? `${r.text.slice(0, OWN_REPLY_MAX_CHARS)}…` : r.text;
+    const to = r.replyToAuthorName ? ` (до: ${r.replyToAuthorName})` : "";
+    return `[${formatKyivTime(r.ts)}]${to} ${text}`;
+  });
+  return `Твої власні репліки в цьому чаті, раніші за контекст вище. Ти справді це казала:\n${lines.join("\n")}`;
+}
 
 export type LlmRequest = {
   // Масив, бо блоки кешуються окремо. Anthropic кешує префікс до кожного
@@ -124,6 +143,9 @@ export function buildLlmRequest(
   const tailSections: string[] = [];
   if (nowMs !== undefined) {
     tailSections.push(`Зараз ${formatKyivNow(nowMs)} за київським часом.`);
+  }
+  if (opts.ownReplies && opts.ownReplies.length > 0) {
+    tailSections.push(renderOwnReplies(opts.ownReplies));
   }
   // Гілка йде останньою — найближче до самого питання. Повідомлення з неї
   // можуть дублювати recent: це нормально, цінність саме в позначці «на що

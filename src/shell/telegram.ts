@@ -1,4 +1,4 @@
-import { type Context, InputFile } from "grammy";
+import type { Context } from "grammy";
 import type { Action, MessageInput, MessageKind } from "../core/types.js";
 import { replyInChunks } from "./chunks.js";
 import { type AnnounceDeps, announce } from "./llm/announce.js";
@@ -23,11 +23,13 @@ import { PERSONA_PROMPT } from "./llm/prompts.js";
 import type { InvokeRosterDeps } from "./llm/roster.js";
 import { invokeRoster } from "./llm/roster.js";
 import { syncUsernames } from "./llm/sync-usernames.js";
+import { recordSentMedia } from "./sent-media.js";
 import type { AbuseStore } from "./storage/abuse.js";
 import type { ChatSettingsStore } from "./storage/chat-settings.js";
 import type { IgnoredUsersStore } from "./storage/ignored.js";
 import type { InstructionStore } from "./storage/instructions.js";
 import type { LlmCallStore } from "./storage/llm-calls.js";
+import type { MessageEditor } from "./storage/messages.js";
 import type { ModelPriceStore } from "./storage/model-prices.js";
 import type { OptOutsStore } from "./storage/opt-outs.js";
 import type { RegularsStore } from "./storage/regulars.js";
@@ -50,6 +52,8 @@ export type ExecuteDeps = {
   insults: string[];
   rng: () => number;
   dynamicRuleStore: DynamicRuleStore;
+  // Дописує опис до вже збереженого рядка про надісланий стікер чи гіфку.
+  editMessage: MessageEditor;
   llmCallStore: LlmCallStore;
   defaultDailyLimit: number;
   invokeLlmDeps: InvokeLlmDeps;
@@ -283,20 +287,26 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
       });
       return;
 
-    case "send_photo_url":
-      await ctx.api.sendPhoto(action.chatId, new InputFile(new URL(action.url), action.filename));
-      return;
-
     case "send_animation":
-      await ctx.api.sendAnimation(action.chatId, action.fileId, {
-        ...(action.replyTo !== undefined ? { reply_to_message_id: action.replyTo } : {}),
-      });
+      void recordSentMedia(
+        ctx,
+        await ctx.api.sendAnimation(action.chatId, action.fileId, {
+          ...(action.replyTo !== undefined ? { reply_to_message_id: action.replyTo } : {}),
+        }),
+        action,
+        { ...deps.invokeLlmDeps, editMessage: deps.editMessage },
+      );
       return;
 
     case "send_sticker":
-      await ctx.api.sendSticker(action.chatId, action.fileId, {
-        ...(action.replyTo !== undefined ? { reply_to_message_id: action.replyTo } : {}),
-      });
+      void recordSentMedia(
+        ctx,
+        await ctx.api.sendSticker(action.chatId, action.fileId, {
+          ...(action.replyTo !== undefined ? { reply_to_message_id: action.replyTo } : {}),
+        }),
+        action,
+        { ...deps.invokeLlmDeps, editMessage: deps.editMessage },
+      );
       return;
 
     case "send_message_to_chat":

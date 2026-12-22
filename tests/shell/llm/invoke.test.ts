@@ -1802,3 +1802,74 @@ describe("withSources", () => {
     );
   });
 });
+
+describe("invokeLlmReply: own replies outside the window", () => {
+  const HOUR = 3600_000;
+  const NOW = 100 * HOUR;
+
+  async function run(ownTs: number[]) {
+    const { client, calls } = makeFakeLlm();
+    const deps = makeBaseDeps({ llmClient: client, now: () => NOW });
+    const append = makeMessageAppender(deps.db);
+    ownTs.forEach((ts, i) => {
+      append({
+        chatId: 1,
+        messageId: i + 1,
+        ts,
+        senderId: 9999,
+        senderName: "Кицюня",
+        text: `власна${i}`,
+        kind: "text",
+        replyTo: { messageId: 500, authorId: 5, authorName: "Оля" },
+      });
+    });
+    for (let i = 0; i < 40; i++) {
+      append({
+        chatId: 1,
+        messageId: 101 + i,
+        ts: NOW - 60_000 + i,
+        senderId: 5,
+        senderName: "Оля",
+        text: `балачка${i}`,
+        kind: "text",
+      });
+    }
+    // Свіжа власна репліка, що є у вікні: дублювати її не треба.
+    append({
+      chatId: 1,
+      messageId: 150,
+      ts: NOW - 1000,
+      senderId: 9999,
+      senderName: "Кицюня",
+      text: "свіжа",
+      kind: "text",
+    });
+    const { ctx } = makeCtx({ text: "Кицюня, ти ж казала?" });
+    await invokeLlmReply(ctx, 999, deps);
+    const system = calls[0]?.system as Array<{ text: string; cache_control?: unknown }>;
+    return {
+      cached: system.filter((b) => b.cache_control).map((b) => b.text),
+      tail: system
+        .filter((b) => !b.cache_control)
+        .map((b) => b.text)
+        .join("\n"),
+      all: system.map((b) => b.text).join("\n"),
+    };
+  }
+
+  it("puts the last own replies into the uncached tail", async () => {
+    const r = await run([1, 2, 3, 4, 5, 6].map((i) => NOW - 2 * HOUR + i));
+    // Пʼять останніх разом зі свіжою з вікна: чотири поза вікном.
+    expect(r.tail).toContain("(до: Оля) власна5");
+    expect(r.tail).toContain("власна2");
+    expect(r.all).not.toContain("власна1");
+    expect(r.cached.join("\n")).not.toContain("власна");
+    expect(r.all.split("свіжа")).toHaveLength(2);
+  });
+
+  it("does not bring back replies older than a few hours", async () => {
+    const r = await run([NOW - 7 * HOUR]);
+    expect(r.all).not.toContain("власна0");
+    expect(r.all).not.toContain("Твої власні репліки");
+  });
+});
