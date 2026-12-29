@@ -21,6 +21,7 @@ function buildState(overrides: Partial<State> = {}): State {
     policy: {},
     optedOutUserIds: new Set(),
     ignoredUserIds: new Set(),
+    forwardResponses: new Map(),
     ...overrides,
   };
 }
@@ -371,6 +372,351 @@ describe("fixedRules: forget_gif", () => {
       rule.produce(input, m, buildState({ dynamic, policy: { chatAdminUserIds: new Set([300]) } })),
     ).toBeNull();
     expect(rule.produce(input, m, buildState({ dynamic }))).toBeNull();
+  });
+});
+
+describe("fixedRules: forget_gif hint about channel reactions", () => {
+  const rule = findRule("forget_gif");
+
+  it("says the file id lives on as a channel reaction", () => {
+    const input = buildInput({ text: "Кицюня, забудь test.гіф", messageId: 99 });
+    const state = buildState({
+      dynamic: [{ pattern: "test.гіф", type: "gif" as const, fileId: "X" }],
+      policy: { adminUserId: 300 },
+      forwardResponses: new Map([
+        [-1005, { channelId: -1005, type: "gif" as const, fileId: "X", title: "Новини" }],
+      ]),
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      expect(rule.produce(input, m, state)).toEqual([
+        { kind: "forget_dynamic_rule", pattern: "test.гіф" },
+        {
+          kind: "reply_text",
+          text: "Забула, але file_id збережено для каналу «Новини»",
+          replyTo: 99,
+        },
+      ]);
+    }
+  });
+
+  it("lists every channel using the file id", () => {
+    const input = buildInput({ text: "Кицюня, забудь test.гіф", messageId: 99 });
+    const state = buildState({
+      dynamic: [{ pattern: "test.гіф", type: "gif" as const, fileId: "X" }],
+      policy: { adminUserId: 300 },
+      forwardResponses: new Map([
+        [-1005, { channelId: -1005, type: "gif" as const, fileId: "X", title: "Новини" }],
+        [-1006, { channelId: -1006, type: "gif" as const, fileId: "X" }],
+      ]),
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      expect(rule.produce(input, m, state)?.[1]).toEqual({
+        kind: "reply_text",
+        text: "Забула, але file_id збережено для каналів «Новини», -1006",
+        replyTo: 99,
+      });
+    }
+  });
+
+  it("stays plain «Забула» when no channel uses the file id", () => {
+    const input = buildInput({ text: "Кицюня, забудь test.гіф", messageId: 99 });
+    const state = buildState({
+      dynamic: [{ pattern: "test.гіф", type: "gif" as const, fileId: "X" }],
+      policy: { adminUserId: 300 },
+      forwardResponses: new Map([
+        [-1005, { channelId: -1005, type: "gif" as const, fileId: "OTHER", title: "Новини" }],
+      ]),
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      expect(rule.produce(input, m, state)?.[1]).toEqual({
+        kind: "reply_text",
+        text: "Забула",
+        replyTo: 99,
+      });
+    }
+  });
+});
+
+describe("fixedRules: forget_sticker hint", () => {
+  const rule = findRule("forget_sticker");
+
+  it("says the file id lives on as a channel reaction", () => {
+    const input = buildInput({ text: "Кицюня, забудь test.стікер", messageId: 99 });
+    const state = buildState({
+      dynamic: [{ pattern: "test.стікер", type: "sticker" as const, fileId: "X" }],
+      policy: { adminUserId: 300 },
+      forwardResponses: new Map([
+        [-1005, { channelId: -1005, type: "sticker" as const, fileId: "X", title: "Новини" }],
+      ]),
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      expect(rule.produce(input, m, state)).toEqual([
+        { kind: "forget_dynamic_rule", pattern: "test.стікер" },
+        {
+          kind: "reply_text",
+          text: "Забула, але file_id збережено для каналу «Новини»",
+          replyTo: 99,
+        },
+      ]);
+    }
+  });
+});
+
+describe("fixedRules: add_forward_reaction", () => {
+  const rule = findRule("add_forward_reaction");
+  const fwd = {
+    messageId: 50,
+    authorId: 1,
+    authorName: "x",
+    forwardOrigin: { kind: "channel" as const, chatId: -1005, title: "Новини" },
+  };
+  const dynamic = [
+    { pattern: "кіт.гіф", type: "gif" as const, fileId: "G" },
+    { pattern: "пес.стікер", type: "sticker" as const, fileId: "S" },
+  ];
+  const owner = buildState({ dynamic, policy: { adminUserId: 300 } });
+
+  it("adds a gif reaction from a saved dynamic rule", () => {
+    const input = buildInput({
+      text: "Кицюня, додай реакцію на канал кіт.гіф",
+      messageId: 99,
+      replyTo: fwd,
+    });
+    const m = rule.pattern.exec(input.text);
+    expect(m).not.toBeNull();
+    if (m) {
+      expect(rule.produce(input, m, owner)).toEqual([
+        {
+          kind: "set_forward_response",
+          response: { channelId: -1005, type: "gif", fileId: "G", title: "Новини" },
+        },
+        { kind: "reply_text", text: "Додала реакцію на канал «Новини»", replyTo: 99 },
+      ]);
+    }
+  });
+
+  it("adds a sticker reaction", () => {
+    const input = buildInput({
+      text: "Кицюня, додай реакцію на канал пес.стікер",
+      messageId: 99,
+      replyTo: fwd,
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      expect(rule.produce(input, m, owner)).toEqual([
+        {
+          kind: "set_forward_response",
+          response: { channelId: -1005, type: "sticker", fileId: "S", title: "Новини" },
+        },
+        { kind: "reply_text", text: "Додала реакцію на канал «Новини»", replyTo: 99 },
+      ]);
+    }
+  });
+
+  it("replaces an existing reaction and says so", () => {
+    const st = buildState({
+      dynamic,
+      policy: { adminUserId: 300 },
+      forwardResponses: new Map([
+        [-1005, { channelId: -1005, type: "sticker" as const, fileId: "OLD" }],
+      ]),
+    });
+    const input = buildInput({
+      text: "Кицюня, додай реакцію на канал кіт.гіф",
+      messageId: 99,
+      replyTo: fwd,
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      const result = rule.produce(input, m, st);
+      expect(result?.[0]).toEqual({
+        kind: "set_forward_response",
+        response: { channelId: -1005, type: "gif", fileId: "G", title: "Новини" },
+      });
+      expect(result?.[1]).toEqual({
+        kind: "reply_text",
+        text: "Замінила реакцію на канал «Новини»",
+        replyTo: 99,
+      });
+    }
+  });
+
+  it("falls back to the channel id when the origin has no title", () => {
+    const input = buildInput({
+      text: "Кицюня, додай реакцію на канал кіт.гіф",
+      messageId: 99,
+      replyTo: { ...fwd, forwardOrigin: { kind: "channel" as const, chatId: -1005 } },
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      // toStrictEqual: ключа title у відповіді взагалі немає.
+      expect(rule.produce(input, m, owner)?.[0]).toStrictEqual({
+        kind: "set_forward_response",
+        response: { channelId: -1005, type: "gif", fileId: "G" },
+      });
+      expect(rule.produce(input, m, owner)?.[1]).toEqual({
+        kind: "reply_text",
+        text: "Додала реакцію на канал -1005",
+        replyTo: 99,
+      });
+    }
+  });
+
+  it("accepts an uppercase extension", () => {
+    const input = buildInput({
+      text: "Кицюня, додай реакцію на канал кіт.ГІФ",
+      messageId: 99,
+      replyTo: fwd,
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      expect(rule.produce(input, m, owner)).toEqual([
+        {
+          kind: "set_forward_response",
+          response: { channelId: -1005, type: "gif", fileId: "G", title: "Новини" },
+        },
+        { kind: "reply_text", text: "Додала реакцію на канал «Новини»", replyTo: 99 },
+      ]);
+    }
+  });
+
+  it("asks to save the name first when the dynamic rule is unknown", () => {
+    const input = buildInput({
+      text: "Кицюня, додай реакцію на канал нема.гіф",
+      messageId: 99,
+      replyTo: fwd,
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      expect(rule.produce(input, m, owner)).toEqual([
+        {
+          kind: "reply_text",
+          text: "Не знаю нема.гіф. Спершу запиши: «Кицюня, запиши як нема.гіф» у відповідь на гіфку чи стікер.",
+          replyTo: 99,
+        },
+      ]);
+    }
+  });
+
+  it("asks to reply to a channel forward", () => {
+    const text = "Кицюня, додай реакцію на канал кіт.гіф";
+    const expected = [
+      {
+        kind: "reply_text" as const,
+        text: "Відповідай цією командою на повідомлення, переслане з каналу.",
+        replyTo: 99,
+      },
+    ];
+    const withPlainReply = buildInput({
+      text,
+      messageId: 99,
+      replyTo: { messageId: 50, authorId: 1, authorName: "x" },
+    });
+    const withoutReply = buildInput({ text, messageId: 99 });
+    for (const input of [withPlainReply, withoutReply]) {
+      const m = rule.pattern.exec(input.text);
+      if (m) {
+        expect(rule.produce(input, m, owner)).toEqual(expected);
+      }
+    }
+  });
+
+  it("is owner-only: moderators and strangers get silence", () => {
+    const input = buildInput({
+      text: "Кицюня, додай реакцію на канал кіт.гіф",
+      messageId: 99,
+      replyTo: fwd,
+    });
+    const m = rule.pattern.exec(input.text);
+    if (!m) throw new Error("no match");
+    expect(rule.produce(input, m, buildState({ dynamic, policy: { adminUserId: 1 } }))).toEqual([]);
+    expect(
+      rule.produce(
+        input,
+        m,
+        buildState({ dynamic, policy: { adminUserId: 1, chatModeratorUserIds: new Set([300]) } }),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("fixedRules: remove_forward_reaction", () => {
+  const rule = findRule("remove_forward_reaction");
+  const fwd = {
+    messageId: 50,
+    authorId: 1,
+    authorName: "x",
+    forwardOrigin: { kind: "channel" as const, chatId: -1005, title: "Новини" },
+  };
+  const owner = buildState({ policy: { adminUserId: 300 } });
+
+  it("removes the reaction of the replied channel", () => {
+    const st = buildState({
+      policy: { adminUserId: 300 },
+      forwardResponses: new Map([
+        [-1005, { channelId: -1005, type: "gif" as const, fileId: "G", title: "Новини" }],
+      ]),
+    });
+    const input = buildInput({
+      text: "Кицюня, прибери реакцію з каналу",
+      messageId: 99,
+      replyTo: fwd,
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      expect(rule.produce(input, m, st)).toEqual([
+        { kind: "remove_forward_response", channelId: -1005 },
+        { kind: "reply_text", text: "Прибрала реакцію з каналу «Новини»", replyTo: 99 },
+      ]);
+    }
+  });
+
+  it("says there is no reaction for the channel", () => {
+    const input = buildInput({
+      text: "Кицюня, прибери реакцію з каналу",
+      messageId: 99,
+      replyTo: fwd,
+    });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      expect(rule.produce(input, m, owner)).toEqual([
+        { kind: "reply_text", text: "Для цього каналу реакції немає", replyTo: 99 },
+      ]);
+    }
+  });
+
+  it("asks to reply to a channel forward", () => {
+    const input = buildInput({ text: "Кицюня, прибери реакцію з каналу", messageId: 99 });
+    const m = rule.pattern.exec(input.text);
+    if (m) {
+      expect(rule.produce(input, m, owner)).toEqual([
+        {
+          kind: "reply_text",
+          text: "Відповідай цією командою на повідомлення, переслане з каналу.",
+          replyTo: 99,
+        },
+      ]);
+    }
+  });
+
+  it("is owner-only", () => {
+    const input = buildInput({
+      text: "Кицюня, прибери реакцію з каналу",
+      messageId: 99,
+      replyTo: fwd,
+    });
+    const m = rule.pattern.exec(input.text);
+    if (!m) throw new Error("no match");
+    expect(rule.produce(input, m, buildState({ policy: { adminUserId: 1 } }))).toEqual([]);
+  });
+
+  it("matches only the exact phrase terminator", () => {
+    expect(rule.pattern.test("Кицюня, прибери реакцію з каналу!")).toBe(true);
+    expect(rule.pattern.test("Кицюня, прибери реакцію з каналубу")).toBe(false);
   });
 });
 

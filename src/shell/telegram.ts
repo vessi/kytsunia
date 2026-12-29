@@ -1,5 +1,6 @@
 import type { Context } from "grammy";
-import type { Action, MessageInput, MessageKind } from "../core/types.js";
+import type { MessageOrigin } from "grammy/types";
+import type { Action, ForwardOrigin, MessageInput, MessageKind } from "../core/types.js";
 import { replyInChunks } from "./chunks.js";
 import { type AnnounceDeps, announce } from "./llm/announce.js";
 import { type ChatsOverviewDeps, describeChats, renderOverview } from "./llm/chats-overview.js";
@@ -26,6 +27,7 @@ import { syncUsernames } from "./llm/sync-usernames.js";
 import { recordSentMedia } from "./sent-media.js";
 import type { AbuseStore } from "./storage/abuse.js";
 import type { ChatSettingsStore } from "./storage/chat-settings.js";
+import type { ForwardResponseStore } from "./storage/forward-responses.js";
 import type { IgnoredUsersStore } from "./storage/ignored.js";
 import type { InstructionStore } from "./storage/instructions.js";
 import type { LlmCallStore } from "./storage/llm-calls.js";
@@ -52,6 +54,7 @@ export type ExecuteDeps = {
   insults: string[];
   rng: () => number;
   dynamicRuleStore: DynamicRuleStore;
+  forwardResponseStore: ForwardResponseStore;
   // Дописує опис до вже збереженого рядка про надісланий стікер чи гіфку.
   editMessage: MessageEditor;
   llmCallStore: LlmCallStore;
@@ -189,6 +192,14 @@ function runEvolutionStep(ctx: Context, chatId: number, replyTo: number, deps: E
     .finally(stopTyping);
 }
 
+// Походження пересланого поста: лишаємо лише канал (реакції привʼязані до
+// каналів). Назва каналу необовʼязкова — Telegram її не завжди віддає.
+function channelOrigin(origin: MessageOrigin | undefined): ForwardOrigin | undefined {
+  if (origin?.type !== "channel") return undefined;
+  const title = "title" in origin.chat ? origin.chat.title : undefined;
+  return { kind: "channel", chatId: origin.chat.id, ...(title ? { title } : {}) };
+}
+
 export function toMessageInput(ctx: Context): MessageInput | null {
   const m = ctx.message;
   if (!m) return null;
@@ -203,6 +214,7 @@ export function toMessageInput(ctx: Context): MessageInput | null {
   const replyLargestPhoto = m.reply_to_message?.photo?.at(-1);
 
   const reply = m.reply_to_message;
+  const replyForwardOrigin = channelOrigin(reply?.forward_origin);
   const replyTo = reply
     ? {
         messageId: reply.message_id,
@@ -219,13 +231,11 @@ export function toMessageInput(ctx: Context): MessageInput | null {
             }
           : {}),
         ...(reply.media_group_id ? { mediaGroupId: reply.media_group_id } : {}),
+        ...(replyForwardOrigin ? { forwardOrigin: replyForwardOrigin } : {}),
       }
     : undefined;
 
-  const forwardOrigin =
-    m.forward_origin?.type === "channel"
-      ? { kind: "channel" as const, chatId: m.forward_origin.chat.id }
-      : undefined;
+  const forwardOrigin = channelOrigin(m.forward_origin);
 
   return {
     text,
@@ -349,6 +359,12 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
       return;
     case "forget_dynamic_rule":
       deps.dynamicRuleStore.remove(action.pattern);
+      return;
+    case "set_forward_response":
+      deps.forwardResponseStore.set(action.response, ctx.from?.id ?? null);
+      return;
+    case "remove_forward_response":
+      deps.forwardResponseStore.remove(action.channelId);
       return;
     case "report_user_rate_status": {
       const status = deps.llmCallStore.checkUserRate(action.userId, deps.defaultDailyLimit);

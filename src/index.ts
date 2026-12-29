@@ -35,6 +35,7 @@ import { makeChatSettingsStore } from "./shell/storage/chat-settings.js";
 import { makeChatsStore, makeMetaStore } from "./shell/storage/chats.js";
 import { openDb } from "./shell/storage/db.js";
 import { makeDigestStore } from "./shell/storage/digests.js";
+import { makeForwardResponseStore } from "./shell/storage/forward-responses.js";
 import { makeIgnoredUsersStore } from "./shell/storage/ignored.js";
 import { makeInstructionStore } from "./shell/storage/instructions.js";
 import { makeLlmCallStore } from "./shell/storage/llm-calls.js";
@@ -92,6 +93,7 @@ const insults = loadInsults("./data/insults.json", log);
 log.info({ count: insults.length }, "insults loaded");
 
 const dynamicRuleStore = makeDynamicRuleStore(db, log);
+const forwardResponseStore = makeForwardResponseStore(db, log);
 const appendMessage = makeMessageAppender(db);
 const editMessage = makeMessageEditor(db);
 const photoCacheStore = makePhotoCacheStore(db);
@@ -443,6 +445,7 @@ bot.on("message", async (ctx) => {
       ...ignoredUsersStore.listInChat(input.chatId).map((u) => u.userId),
       ...abuseStore.bannedUserIds(Date.now()),
     ]),
+    forwardResponses: forwardResponseStore.all(),
   };
 
   let actions: ReturnType<typeof match>;
@@ -462,6 +465,7 @@ bot.on("message", async (ctx) => {
         insults,
         rng: Math.random,
         dynamicRuleStore,
+        forwardResponseStore,
         editMessage,
         llmCallStore,
         defaultDailyLimit: config.DEFAULT_DAILY_LLM_LIMIT,

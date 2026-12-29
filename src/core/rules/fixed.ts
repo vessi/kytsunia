@@ -61,6 +61,29 @@ function unsafeNameReply(input: MessageInput): Action {
   };
 }
 
+function channelLabel(channelId: number, title: string | undefined): string {
+  return title ? `«${title}»` : String(channelId);
+}
+
+function notChannelForwardReply(input: MessageInput): Action {
+  return {
+    kind: "reply_text",
+    text: "Відповідай цією командою на повідомлення, переслане з каналу.",
+    replyTo: input.messageId,
+  };
+}
+
+// Реакція на канал зберігає копію file_id, тож переживає «забудь»: кажемо про це.
+function forgetReplyText(fileId: string, state: State): string {
+  const labels: string[] = [];
+  for (const r of state.forwardResponses.values()) {
+    if (r.fileId === fileId) labels.push(channelLabel(r.channelId, r.title));
+  }
+  if (labels.length === 0) return "Забула";
+  const noun = labels.length === 1 ? "каналу" : "каналів";
+  return `Забула, але file_id збережено для ${noun} ${labels.join(", ")}`;
+}
+
 /**
  * «4/20/0.2», «$4 / $20 / $0,2», «4 20 0.2» → ціни. Порядок перевіряємо: вихід
  * завжди дорожчий за вхід, а читання кешу дешевше, тож переплутані числа не
@@ -203,13 +226,17 @@ export const fixedRules: FixedRule[] = [
       const name = match[3];
       if (!name) return [];
       const pattern = `${name}.гіф`;
-      const exists = state.dynamic.some((d) => d.pattern === pattern);
-      if (!exists) {
+      const saved = state.dynamic.find((d) => d.pattern === pattern);
+      if (!saved) {
         return [{ kind: "reply_text", text: "Такого правила немає", replyTo: input.messageId }];
       }
       return [
         { kind: "forget_dynamic_rule", pattern },
-        { kind: "reply_text", text: "Забула", replyTo: input.messageId },
+        {
+          kind: "reply_text",
+          text: forgetReplyText(saved.fileId, state),
+          replyTo: input.messageId,
+        },
       ];
     },
   },
@@ -223,13 +250,88 @@ export const fixedRules: FixedRule[] = [
       const name = match[3];
       if (!name) return [];
       const pattern = `${name}.стікер`;
-      const exists = state.dynamic.some((d) => d.pattern === pattern);
-      if (!exists) {
+      const saved = state.dynamic.find((d) => d.pattern === pattern);
+      if (!saved) {
         return [{ kind: "reply_text", text: "Такого правила немає", replyTo: input.messageId }];
       }
       return [
         { kind: "forget_dynamic_rule", pattern },
-        { kind: "reply_text", text: "Забула", replyTo: input.messageId },
+        {
+          kind: "reply_text",
+          text: forgetReplyText(saved.fileId, state),
+          replyTo: input.messageId,
+        },
+      ];
+    },
+  },
+  {
+    // Додає каналу реакцію з уже записаної гіфки чи стікера: команда має йти
+    // у відповідь на пост, пересланий з каналу.
+    name: "add_forward_reaction",
+    pattern: /(К|к)ицюн(я|ю|е|і), додай реакцію на канал (.+)\.(гіф|стікер)/i,
+    produce: (input, match, state) => {
+      // Реакції діють в усіх чатах одразу, тому змінює лише адмін бота.
+      // Порожній масив замість null: інакше matcher піде далі, і фраза з
+      // «X.гіф» у тексті дістала б динамічній гіфці чи моделі.
+      if (actorRole(input, state) !== "owner") return [];
+      const name = match[3];
+      const ext = match[4]?.toLowerCase();
+      if (!name || !ext) return [];
+      const origin = input.replyTo?.forwardOrigin;
+      if (!origin) return [notChannelForwardReply(input)];
+      // Точна рівність рядка, як у forget_gif: назву не компілюємо в regex.
+      const key = `${name}.${ext}`;
+      const saved = state.dynamic.find((d) => d.pattern === key);
+      if (!saved) {
+        return [
+          {
+            kind: "reply_text",
+            text: `Не знаю ${key}. Спершу запиши: «Кицюня, запиши як ${key}» у відповідь на гіфку чи стікер.`,
+            replyTo: input.messageId,
+          },
+        ];
+      }
+      const replaced = state.forwardResponses.has(origin.chatId);
+      return [
+        {
+          kind: "set_forward_response",
+          response: {
+            channelId: origin.chatId,
+            type: saved.type,
+            fileId: saved.fileId,
+            ...(origin.title ? { title: origin.title } : {}),
+          },
+        },
+        {
+          kind: "reply_text",
+          text: `${replaced ? "Замінила" : "Додала"} реакцію на канал ${channelLabel(origin.chatId, origin.title)}`,
+          replyTo: input.messageId,
+        },
+      ];
+    },
+  },
+  {
+    // Прибирає реакцію каналу. Термінатор у класі — бо \b у JS regex
+    // ASCII-only і не спрацьовує між кириличними літерами.
+    name: "remove_forward_reaction",
+    pattern: /(К|к)ицюн(я|ю|е|і), прибери реакцію з каналу(?:[!?.\s,]|$)/i,
+    produce: (input, _match, state) => {
+      // Та сама політика, що й в add_forward_reaction: лише адмін бота.
+      if (actorRole(input, state) !== "owner") return [];
+      const origin = input.replyTo?.forwardOrigin;
+      if (!origin) return [notChannelForwardReply(input)];
+      if (!state.forwardResponses.has(origin.chatId)) {
+        return [
+          { kind: "reply_text", text: "Для цього каналу реакції немає", replyTo: input.messageId },
+        ];
+      }
+      return [
+        { kind: "remove_forward_response", channelId: origin.chatId },
+        {
+          kind: "reply_text",
+          text: `Прибрала реакцію з каналу ${channelLabel(origin.chatId, origin.title)}`,
+          replyTo: input.messageId,
+        },
       ];
     },
   },

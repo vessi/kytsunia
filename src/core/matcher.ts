@@ -13,7 +13,7 @@ export function match(input: MessageInput, state: State): Action[] | null {
     return m && OPT_OUT_RULE ? OPT_OUT_RULE.produce(input, m, state) : null;
   }
 
-  const fwd = matchForward(input);
+  const fwd = matchForward(input, state);
   if (fwd) return fwd;
 
   for (const rule of fixedRules) {
