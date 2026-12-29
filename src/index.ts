@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { Bot } from "grammy";
 import { loadConfig } from "./config.js";
 import { match } from "./core/matcher.js";
+import { CHAT_ADMIN_COMMAND_RE } from "./core/rules/fixed.js";
 import type { State } from "./core/types.js";
 import { changelogFor, readChangelog } from "./shell/changelog.js";
 import { makeChatAdminsCache } from "./shell/chat-admins.js";
@@ -368,9 +369,6 @@ if (config.WEB_ENABLED && config.WEB_SESSION_SECRET) {
   });
   webServer = startWebServer(webApp, { host: config.WEB_HOST, port: config.WEB_PORT, log });
 }
-// Команди, для яких треба знати адмінів чату. Груба перевірка, точну робить core.
-const CHAT_ADMIN_COMMAND_RE =
-  /(К|к)ицюн(я|ю|е|і)(?:\s*,\s*|\s+)(не ігноруй|ігноруй|кого ігноруєш|онови профілі|забудь .+\.(гіф|стікер))/i;
 
 bot.on("message", async (ctx) => {
   const input = toMessageInput(ctx);
@@ -445,7 +443,7 @@ bot.on("message", async (ctx) => {
       ...ignoredUsersStore.listInChat(input.chatId).map((u) => u.userId),
       ...abuseStore.bannedUserIds(Date.now()),
     ]),
-    forwardResponses: forwardResponseStore.all(),
+    forwardResponses: forwardResponseStore.forChat(input.chatId),
   };
 
   let actions: ReturnType<typeof match>;

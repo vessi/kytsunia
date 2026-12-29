@@ -1,4 +1,4 @@
-import type { Action, MessageInput, State } from "../types.js";
+import type { Action, DynamicRuleSpec, ForwardResponse, MessageInput, State } from "../types.js";
 
 export type FixedRule = {
   name: string;
@@ -28,6 +28,13 @@ export function execRule(rule: FixedRule, text: string): RegExpExecArray | null 
   if (rule.withoutComma && !rule.withoutComma.test(text)) return null;
   return rule.pattern.exec(text.replace(LOOSE_ADDRESS, "$1, "));
 }
+
+/**
+ * Команди, для яких shell має дістати з Telegram адмінів чату. Груба перевірка,
+ * точну роблять правила. Команда, якої тут немає, адмінам чату не працюватиме.
+ */
+export const CHAT_ADMIN_COMMAND_RE =
+  /(К|к)ицюн(я|ю|е|і)(?:\s*,\s*|\s+)(не ігноруй|ігноруй|кого ігноруєш|онови профілі|забудь .+\.(гіф|стікер)|додай реакцію на канал|прибери реакцію з каналу|реакції на канали)/i;
 
 type ActorRole = "owner" | "moderator" | "chat_admin" | "none";
 
@@ -73,15 +80,18 @@ function notChannelForwardReply(input: MessageInput): Action {
   };
 }
 
-// Реакція на канал зберігає копію file_id, тож переживає «забудь»: кажемо про це.
-function forgetReplyText(fileId: string, state: State): string {
-  const labels: string[] = [];
-  for (const r of state.forwardResponses.values()) {
-    if (r.fileId === fileId) labels.push(channelLabel(r.channelId, r.title));
+// Реакція на канал зберігає копію file_id, тож переживає «забудь»: кажемо про
+// це. Називаємо лише канали, на які відповідаємо в цьому чаті.
+function forgetReplyText(saved: DynamicRuleSpec, state: State): string {
+  const labels = new Map<number, string>();
+  const { global, chat } = state.forwardResponses;
+  for (const r of [...global.values(), ...chat.values()]) {
+    if (r.fileId === saved.fileId) labels.set(r.channelId, channelLabel(r.channelId, r.title));
   }
-  if (labels.length === 0) return "Забула";
-  const noun = labels.length === 1 ? "каналу" : "каналів";
-  return `Забула, але file_id збережено для ${noun} ${labels.join(", ")}`;
+  if (labels.size === 0) return "Забула";
+  const channels = `${labels.size === 1 ? "каналу" : "каналів"} ${[...labels.values()].join(", ")}`;
+  const media = saved.type === "gif" ? "цією гіфкою" : "цим стікером";
+  return `Забула, але на пости з ${channels} й далі відповідаю ${media}`;
 }
 
 /**
@@ -234,7 +244,7 @@ export const fixedRules: FixedRule[] = [
         { kind: "forget_dynamic_rule", pattern },
         {
           kind: "reply_text",
-          text: forgetReplyText(saved.fileId, state),
+          text: forgetReplyText(saved, state),
           replyTo: input.messageId,
         },
       ];
@@ -258,7 +268,7 @@ export const fixedRules: FixedRule[] = [
         { kind: "forget_dynamic_rule", pattern },
         {
           kind: "reply_text",
-          text: forgetReplyText(saved.fileId, state),
+          text: forgetReplyText(saved, state),
           replyTo: input.messageId,
         },
       ];
@@ -266,14 +276,13 @@ export const fixedRules: FixedRule[] = [
   },
   {
     // Додає каналу реакцію з уже записаної гіфки чи стікера: команда має йти
-    // у відповідь на пост, пересланий з каналу.
+    // у відповідь на пост, пересланий з каналу. Адмін бота ставить її для всіх
+    // чатів, будь-який адмін чату — лише для свого.
     name: "add_forward_reaction",
     pattern: /(К|к)ицюн(я|ю|е|і), додай реакцію на канал (.+)\.(гіф|стікер)/i,
     produce: (input, match, state) => {
-      // Реакції діють в усіх чатах одразу, тому змінює лише адмін бота.
-      // Порожній масив замість null: інакше matcher піде далі, і фраза з
-      // «X.гіф» у тексті дістала б динамічній гіфці чи моделі.
-      if (actorRole(input, state) !== "owner") return [];
+      const role = actorRole(input, state);
+      if (role === "none") return null;
       const name = match[3];
       const ext = match[4]?.toLowerCase();
       if (!name || !ext) return [];
@@ -291,10 +300,16 @@ export const fixedRules: FixedRule[] = [
           },
         ];
       }
-      const replaced = state.forwardResponses.has(origin.chatId);
+      const scope = role === "owner" ? "global" : "chat";
+      const verb = state.forwardResponses[scope].has(origin.chatId) ? "Замінила" : "Додала";
+      const where = scope === "global" ? "в усіх чатах" : "у цьому чаті";
+      // Реакція чату переважає спільну: інакше адмін бота не зрозуміє, чому тут стара.
+      const shadowed = scope === "global" && state.forwardResponses.chat.has(origin.chatId);
       return [
         {
           kind: "set_forward_response",
+          chatId: input.chatId,
+          scope,
           response: {
             channelId: origin.chatId,
             type: saved.type,
@@ -304,35 +319,76 @@ export const fixedRules: FixedRule[] = [
         },
         {
           kind: "reply_text",
-          text: `${replaced ? "Замінила" : "Додала"} реакцію на канал ${channelLabel(origin.chatId, origin.title)}`,
+          text: `${verb} реакцію на канал ${channelLabel(origin.chatId, origin.title)} ${where}${shadowed ? ". Але в цьому чаті діє своя, від його адміна" : ""}`,
           replyTo: input.messageId,
         },
       ];
     },
   },
   {
-    // Прибирає реакцію каналу. Термінатор у класі — бо \b у JS regex
-    // ASCII-only і не спрацьовує між кириличними літерами.
+    // Прибирає реакцію каналу. Адмін чату знімає лише реакцію свого чату, адмін
+    // бота — і спільну, і тутешню (як «не ігноруй»). Термінатор у класі — бо \b
+    // у JS regex ASCII-only і не спрацьовує між кириличними літерами.
     name: "remove_forward_reaction",
     pattern: /(К|к)ицюн(я|ю|е|і), прибери реакцію з каналу(?:[!?.\s,]|$)/i,
     produce: (input, _match, state) => {
-      // Та сама політика, що й в add_forward_reaction: лише адмін бота.
-      if (actorRole(input, state) !== "owner") return [];
+      const role = actorRole(input, state);
+      if (role === "none") return null;
       const origin = input.replyTo?.forwardOrigin;
       if (!origin) return [notChannelForwardReply(input)];
-      if (!state.forwardResponses.has(origin.chatId)) {
-        return [
-          { kind: "reply_text", text: "Для цього каналу реакції немає", replyTo: input.messageId },
-        ];
+      const channelId = origin.chatId;
+      const { global, chat } = state.forwardResponses;
+      const reply = (text: string): Action => ({
+        kind: "reply_text",
+        text,
+        replyTo: input.messageId,
+      });
+      const label = channelLabel(channelId, origin.title);
+      const base = { kind: "remove_forward_response" as const, chatId: input.chatId, channelId };
+      const removeChat: Action[] = chat.has(channelId) ? [{ ...base, scope: "chat" }] : [];
+
+      if (role === "owner") {
+        const removeGlobal: Action[] = global.has(channelId) ? [{ ...base, scope: "global" }] : [];
+        const removed = [...removeGlobal, ...removeChat];
+        if (removed.length === 0) return [reply("Для цього каналу реакції немає")];
+        const where = removeGlobal.length > 0 ? "в усіх чатах" : "у цьому чаті";
+        return [...removed, reply(`Прибрала реакцію з каналу ${label} ${where}`)];
+      }
+
+      if (removeChat.length > 0) {
+        const rest = global.has(channelId) ? ". Тепер тут діє спільна, від адміна бота" : "";
+        return [...removeChat, reply(`Прибрала реакцію з каналу ${label} у цьому чаті${rest}`)];
       }
       return [
-        { kind: "remove_forward_response", channelId: origin.chatId },
-        {
-          kind: "reply_text",
-          text: `Прибрала реакцію з каналу ${channelLabel(origin.chatId, origin.title)}`,
-          replyTo: input.messageId,
-        },
+        reply(
+          global.has(channelId)
+            ? "Цю реакцію поставив адмін бота для всіх чатів, це не мені знімати. Можеш додати свою, вона тут переважить."
+            : "Для цього каналу реакції немає",
+        ),
       ];
+    },
+  },
+  {
+    // «Кицюня, реакції на канали» — що діє в цьому чаті: свої й спільні.
+    name: "list_forward_reactions",
+    pattern: /(К|к)ицюн(я|ю|е|і), реакції на канали[\s!?.]*$/i,
+    produce: (input, _match, state) => {
+      if (actorRole(input, state) === "none") return null;
+      const { global, chat } = state.forwardResponses;
+      const line = (r: ForwardResponse): string => {
+        // Правило могли забути, а реакція живе далі: тоді назви вже немає.
+        const name = state.dynamic.find((d) => d.fileId === r.fileId)?.pattern;
+        const media = name ?? (r.type === "gif" ? "гіфка без назви" : "стікер без назви");
+        return `${channelLabel(r.channelId, r.title)}: ${media}`;
+      };
+      const own = [...chat.values()].map(line);
+      const shared = [...global.values()].filter((r) => !chat.has(r.channelId)).map(line);
+      const lines = [
+        ...(own.length > 0 ? ["Лише в цьому чаті:", ...own] : []),
+        ...(shared.length > 0 ? ["В усіх чатах:", ...shared] : []),
+      ];
+      const text = lines.length > 0 ? lines.join("\n") : "На канали поки не реагую.";
+      return [{ kind: "reply_text", text, replyTo: input.messageId }];
     },
   },
   {

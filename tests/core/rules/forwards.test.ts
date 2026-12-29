@@ -15,13 +15,16 @@ function buildInput(overrides: Partial<MessageInput> = {}): MessageInput {
   };
 }
 
-function buildState(forwardResponses: Map<number, ForwardResponse>): State {
+function buildState(
+  global: Map<number, ForwardResponse>,
+  chat: Map<number, ForwardResponse> = new Map(),
+): State {
   return {
     dynamic: [],
     policy: {},
     optedOutUserIds: new Set(),
     ignoredUserIds: new Set(),
-    forwardResponses,
+    forwardResponses: { global, chat },
   };
 }
 
@@ -63,6 +66,22 @@ describe("matchForward", () => {
     });
     expect(matchForward(input, state)).toEqual([
       { kind: "send_sticker", chatId: 100, fileId: "S", replyTo: 50 },
+    ]);
+  });
+
+  it("prefers the chat's own reaction over the shared one", () => {
+    const state = buildState(
+      new Map([[-10, { channelId: -10, type: "gif", fileId: "SHARED" }]]),
+      new Map([[-10, { channelId: -10, type: "sticker", fileId: "OWN" }]]),
+    );
+    const input = buildInput({
+      kind: "forward",
+      forwardOrigin: { kind: "channel", chatId: -10 },
+      messageId: 50,
+      chatId: 100,
+    });
+    expect(matchForward(input, state)).toEqual([
+      { kind: "send_sticker", chatId: 100, fileId: "OWN", replyTo: 50 },
     ]);
   });
 });

@@ -53,8 +53,19 @@ export type Action =
   | { kind: "register_dynamic_rule"; spec: DynamicRuleSpec }
   | { kind: "forget_dynamic_rule"; pattern: string }
   // Реакція на пересилання з каналу: записати (або замінити) і прибрати.
-  | { kind: "set_forward_response"; response: ForwardResponse }
-  | { kind: "remove_forward_response"; channelId: number }
+  // Адмін бота — для всіх чатів, адмін чату — лише для свого.
+  | {
+      kind: "set_forward_response";
+      chatId: number;
+      scope: ForwardResponseScope;
+      response: ForwardResponse;
+    }
+  | {
+      kind: "remove_forward_response";
+      chatId: number;
+      scope: ForwardResponseScope;
+      channelId: number;
+    }
   | { kind: "discipline_with_random_insult"; replyTo: number }
   | { kind: "report_user_rate_status"; userId: number; replyTo: number }
   | { kind: "opt_out_profile"; userId: number; replyTo: number }
@@ -175,6 +186,14 @@ export type ForwardResponse = {
   title?: string;
 };
 
+export type ForwardResponseScope = "global" | "chat";
+
+// Канал -> чим відповідати на пересланий звідти пост. chat — реакції поточного
+// чату, вони переважають global.
+export type ForwardResponses = Readonly<
+  Record<ForwardResponseScope, ReadonlyMap<number, ForwardResponse>>
+>;
+
 export type Policy = {
   adminUserId?: number;
   botUserId?: number;
@@ -195,6 +214,5 @@ export type State = {
   optedOutUserIds: ReadonlySet<number>;
   // Кого Кицюня ігнорує повністю. Для них працює лише «забудь мене».
   ignoredUserIds: ReadonlySet<number>;
-  // Канал -> чим відповідати на пересланий звідти пост.
-  forwardResponses: ReadonlyMap<number, ForwardResponse>;
+  forwardResponses: ForwardResponses;
 };

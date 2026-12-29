@@ -21,7 +21,7 @@ function buildState(overrides: Partial<State["policy"]> = {}): State {
     policy: { ...overrides },
     optedOutUserIds: new Set(),
     ignoredUserIds: new Set(),
-    forwardResponses: new Map(),
+    forwardResponses: { global: new Map(), chat: new Map() },
   };
 }
 

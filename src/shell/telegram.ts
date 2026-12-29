@@ -193,7 +193,7 @@ function runEvolutionStep(ctx: Context, chatId: number, replyTo: number, deps: E
 }
 
 // Походження пересланого поста: лишаємо лише канал (реакції привʼязані до
-// каналів). Назва каналу необовʼязкова — Telegram її не завжди віддає.
+// каналів).
 function channelOrigin(origin: MessageOrigin | undefined): ForwardOrigin | undefined {
   if (origin?.type !== "channel") return undefined;
   const title = "title" in origin.chat ? origin.chat.title : undefined;
@@ -361,10 +361,17 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
       deps.dynamicRuleStore.remove(action.pattern);
       return;
     case "set_forward_response":
-      deps.forwardResponseStore.set(action.response, ctx.from?.id ?? null);
+      deps.forwardResponseStore.set(
+        action.scope === "global" ? null : action.chatId,
+        action.response,
+        ctx.from?.id ?? null,
+      );
       return;
     case "remove_forward_response":
-      deps.forwardResponseStore.remove(action.channelId);
+      deps.forwardResponseStore.remove(
+        action.scope === "global" ? null : action.chatId,
+        action.channelId,
+      );
       return;
     case "report_user_rate_status": {
       const status = deps.llmCallStore.checkUserRate(action.userId, deps.defaultDailyLimit);

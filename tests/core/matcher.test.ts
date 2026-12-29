@@ -21,7 +21,7 @@ function state(overrides: Partial<State> = {}): State {
     policy: { botUserId: 9999, botUsername: "kytsynia_bot" },
     optedOutUserIds: new Set(),
     ignoredUserIds: new Set(),
-    forwardResponses: new Map(),
+    forwardResponses: { global: new Map(), chat: new Map() },
     ...overrides,
   };
 }
@@ -188,10 +188,17 @@ describe("match: forward reactions", () => {
     forwardOrigin: { kind: "channel" as const, chatId: -1005, title: "Новини" },
   };
 
-  it("silently consumes the add command from a non-admin", () => {
-    // Динамічне правило «кіт.гіф» є в state(): якби команда не згасала тут,
-    // фраза дістала б ту гіфку.
-    expect(match(input({ text: "Кицюня, додай реакцію на канал кіт.гіф" }), owner)).toEqual([]);
+  it("passes a non-admin's command on to the model, like other admin commands", () => {
+    const st = state({ dynamic: [], policy: { botUserId: 9999, adminUserId: 777 } });
+    for (const text of [
+      "Кицюня, додай реакцію на канал кіт.гіф",
+      "Кицюня, прибери реакцію з каналу",
+      "Кицюня, реакції на канали",
+    ]) {
+      expect(match(input({ text, replyTo: fwd }), st)?.map((a) => a.kind)).toEqual([
+        "invoke_llm_reply",
+      ]);
+    }
   });
 
   it("takes the add command without a comma from the owner", () => {
@@ -204,7 +211,10 @@ describe("match: forward reactions", () => {
 
   it("answers a forwarded channel post before any fixed rule", () => {
     const st = state({
-      forwardResponses: new Map([[-1005, { channelId: -1005, type: "gif" as const, fileId: "G" }]]),
+      forwardResponses: {
+        global: new Map([[-1005, { channelId: -1005, type: "gif" as const, fileId: "G" }]]),
+        chat: new Map(),
+      },
     });
     expect(
       match(
