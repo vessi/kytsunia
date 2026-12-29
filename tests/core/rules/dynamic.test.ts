@@ -22,6 +22,7 @@ describe("matchDynamic", () => {
         policy: {},
         optedOutUserIds: new Set(),
         ignoredUserIds: new Set(),
+        forwardResponses: { global: new Map(), chat: new Map() },
       }),
     ).toBeNull();
   });
@@ -32,6 +33,7 @@ describe("matchDynamic", () => {
       policy: {},
       optedOutUserIds: new Set(),
       ignoredUserIds: new Set(),
+      forwardResponses: { global: new Map(), chat: new Map() },
     };
     const result = matchDynamic(buildInput("test.гіф"), state);
     expect(result).toEqual([{ kind: "send_animation", chatId: 100, fileId: "FX", name: "test" }]);
@@ -43,6 +45,7 @@ describe("matchDynamic", () => {
       policy: {},
       optedOutUserIds: new Set(),
       ignoredUserIds: new Set(),
+      forwardResponses: { global: new Map(), chat: new Map() },
     };
     const result = matchDynamic(buildInput("wow.стікер"), state);
     expect(result).toEqual([{ kind: "send_sticker", chatId: 100, fileId: "SX", name: "wow" }]);
@@ -57,6 +60,7 @@ describe("matchDynamic", () => {
       policy: {},
       optedOutUserIds: new Set(),
       ignoredUserIds: new Set(),
+      forwardResponses: { global: new Map(), chat: new Map() },
     };
     const result = matchDynamic(buildInput("test.гіф"), state);
     expect(result?.[0]?.kind).toBe("send_animation");

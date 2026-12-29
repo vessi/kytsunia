@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { matchForward } from "../../../src/core/rules/forwards.js";
-import type { MessageInput } from "../../../src/core/types.js";
+import type { ForwardResponse, MessageInput, State } from "../../../src/core/types.js";
 
 function buildInput(overrides: Partial<MessageInput> = {}): MessageInput {
   return {
@@ -15,41 +15,73 @@ function buildInput(overrides: Partial<MessageInput> = {}): MessageInput {
   };
 }
 
+function buildState(
+  global: Map<number, ForwardResponse>,
+  chat: Map<number, ForwardResponse> = new Map(),
+): State {
+  return {
+    dynamic: [],
+    policy: {},
+    optedOutUserIds: new Set(),
+    ignoredUserIds: new Set(),
+    forwardResponses: { global, chat },
+  };
+}
+
 describe("matchForward", () => {
   it("returns null for non-forward message", () => {
-    expect(matchForward(buildInput())).toBeNull();
+    const state = buildState(new Map([[-10, { channelId: -10, type: "gif", fileId: "G" }]]));
+    expect(matchForward(buildInput(), state)).toBeNull();
   });
 
   it("returns null for forward from unknown channel", () => {
+    const state = buildState(new Map());
     const input = buildInput({
       kind: "forward",
       forwardOrigin: { kind: "channel", chatId: -999999 },
     });
-    expect(matchForward(input)).toBeNull();
+    expect(matchForward(input, state)).toBeNull();
   });
 
-  it("returns send_animation for known gif channel", () => {
+  it("returns send_animation for a channel with a gif reaction", () => {
+    const state = buildState(new Map([[-10, { channelId: -10, type: "gif", fileId: "G" }]]));
     const input = buildInput({
       kind: "forward",
-      forwardOrigin: { kind: "channel", chatId: -1001049320233 },
+      forwardOrigin: { kind: "channel", chatId: -10 },
       messageId: 50,
       chatId: 100,
     });
-    const result = matchForward(input);
-    expect(result).toHaveLength(1);
-    expect(result?.[0]?.kind).toBe("send_animation");
-    if (result?.[0]?.kind === "send_animation") {
-      expect(result[0].chatId).toBe(100);
-      expect(result[0].replyTo).toBe(50);
-    }
+    expect(matchForward(input, state)).toEqual([
+      { kind: "send_animation", chatId: 100, fileId: "G", replyTo: 50 },
+    ]);
   });
 
-  it("returns send_sticker for known sticker channel", () => {
+  it("returns send_sticker for a channel with a sticker reaction", () => {
+    const state = buildState(new Map([[-10, { channelId: -10, type: "sticker", fileId: "S" }]]));
     const input = buildInput({
       kind: "forward",
-      forwardOrigin: { kind: "channel", chatId: -1001360737249 },
+      forwardOrigin: { kind: "channel", chatId: -10 },
+      messageId: 50,
+      chatId: 100,
     });
-    const result = matchForward(input);
-    expect(result?.[0]?.kind).toBe("send_sticker");
+    expect(matchForward(input, state)).toEqual([
+      { kind: "send_sticker", chatId: 100, fileId: "S", replyTo: 50 },
+    ]);
+  });
+
+  it("prefers the chat's own reaction over the shared one", () => {
+    const state = buildState(
+      new Map([[-10, { channelId: -10, type: "gif", fileId: "SHARED" }]]),
+      new Map([[-10, { channelId: -10, type: "sticker", fileId: "OWN" }]]),
+    );
+    const input = buildInput({
+      kind: "forward",
+      forwardOrigin: { kind: "channel", chatId: -10 },
+      messageId: 50,
+      chatId: 100,
+    });
+    expect(matchForward(input, state)).toEqual([
+      { kind: "send_sticker", chatId: 100, fileId: "OWN", replyTo: 50 },
+    ]);
   });
 });

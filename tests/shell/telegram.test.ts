@@ -122,6 +122,63 @@ describe("toMessageInput", () => {
     expect(input?.photoUniqueId).toBeUndefined();
     expect(input?.mediaGroupId).toBeUndefined();
   });
+
+  it("captures the channel origin of a forwarded message with the channel title", () => {
+    const ctx = makeCtx({
+      message_id: 7,
+      chat: { id: 100 },
+      from: { id: 7, first_name: "Andriy" },
+      date: 1000,
+      text: "привіт",
+      forward_origin: { type: "channel", date: 900, chat: { id: -1005, title: "Новини" } },
+    });
+    const input = toMessageInput(ctx);
+    expect(input?.kind).toBe("forward");
+    expect(input?.forwardOrigin).toEqual({ kind: "channel", chatId: -1005, title: "Новини" });
+  });
+
+  it("captures the channel origin of the replied-to message", () => {
+    const ctx = makeCtx({
+      message_id: 7,
+      chat: { id: 100 },
+      from: { id: 7, first_name: "Andriy" },
+      date: 1000,
+      text: "привіт",
+      reply_to_message: {
+        message_id: 6,
+        from: { id: 8, first_name: "Olha" },
+        date: 900,
+        text: "тут",
+        forward_origin: { type: "channel", date: 800, chat: { id: -1005, title: "Новини" } },
+      },
+    });
+    const input = toMessageInput(ctx);
+    expect(input?.forwardOrigin).toBeUndefined();
+    expect(input?.replyTo?.forwardOrigin).toEqual({
+      kind: "channel",
+      chatId: -1005,
+      title: "Новини",
+    });
+  });
+
+  it("ignores the origin of a reply forwarded from a user", () => {
+    const ctx = makeCtx({
+      message_id: 7,
+      chat: { id: 100 },
+      from: { id: 7, first_name: "Andriy" },
+      date: 1000,
+      text: "привіт",
+      reply_to_message: {
+        message_id: 6,
+        from: { id: 8, first_name: "Olha" },
+        date: 900,
+        text: "тут",
+        forward_origin: { type: "user", date: 800, sender_user: { id: 1, first_name: "x" } },
+      },
+    });
+    const input = toMessageInput(ctx);
+    expect(input?.replyTo?.forwardOrigin).toBeUndefined();
+  });
 });
 
 describe("withoutPhotos", () => {

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { fixedRules } from "../../../src/core/rules/fixed.js";
-import type { MessageInput, State } from "../../../src/core/types.js";
+import { CHAT_ADMIN_COMMAND_RE, execRule, fixedRules } from "../../../src/core/rules/fixed.js";
+import type {
+  ForwardResponse,
+  ForwardResponses,
+  MessageInput,
+  ReplyContext,
+  State,
+} from "../../../src/core/types.js";
 
 function buildInput(overrides: Partial<MessageInput> = {}): MessageInput {
   return {
@@ -21,6 +27,7 @@ function buildState(overrides: Partial<State> = {}): State {
     policy: {},
     optedOutUserIds: new Set(),
     ignoredUserIds: new Set(),
+    forwardResponses: { global: new Map(), chat: new Map() },
     ...overrides,
   };
 }
@@ -371,6 +378,250 @@ describe("fixedRules: forget_gif", () => {
       rule.produce(input, m, buildState({ dynamic, policy: { chatAdminUserIds: new Set([300]) } })),
     ).toBeNull();
     expect(rule.produce(input, m, buildState({ dynamic }))).toBeNull();
+  });
+});
+
+describe("fixedRules: channel reactions", () => {
+  const OWNER = 1;
+  const MODERATOR = 2;
+  const CHAT_ADMIN = 3;
+  const MEMBER = 4;
+  const policy = {
+    adminUserId: OWNER,
+    chatAdminUserIds: new Set([MODERATOR, CHAT_ADMIN]),
+    chatModeratorUserIds: new Set([MODERATOR]),
+  };
+  const dynamic = [
+    { pattern: "кіт.гіф", type: "gif" as const, fileId: "G" },
+    { pattern: "пес.стікер", type: "sticker" as const, fileId: "S" },
+  ];
+  const news = { channelId: -1005, type: "gif" as const, fileId: "G", title: "Новини" };
+  const untitled = { channelId: -1006, type: "gif" as const, fileId: "G" };
+  const fwd = {
+    messageId: 50,
+    authorId: 9,
+    authorName: "x",
+    forwardOrigin: { kind: "channel" as const, chatId: -1005, title: "Новини" },
+  };
+
+  function reactions(global: ForwardResponse[], chat: ForwardResponse[] = []): ForwardResponses {
+    const byChannel = (list: ForwardResponse[]) => new Map(list.map((r) => [r.channelId, r]));
+    return { global: byChannel(global), chat: byChannel(chat) };
+  }
+
+  // Кидає, якщо шаблон не збігся: інакше зламаний шаблон пройшов би непомітно.
+  function run(
+    name: string,
+    text: string,
+    senderId: number,
+    opts: { forwardResponses?: ForwardResponses; replyTo?: ReplyContext | null } = {},
+  ) {
+    const rule = findRule(name);
+    const m = execRule(rule, text);
+    if (!m) throw new Error(`${name} does not match «${text}»`);
+    const replyTo = opts.replyTo === undefined ? fwd : opts.replyTo;
+    const input = buildInput({ text, senderId, messageId: 99, ...(replyTo ? { replyTo } : {}) });
+    const forwardResponses = opts.forwardResponses ?? reactions([]);
+    return rule.produce(input, m, buildState({ dynamic, policy, forwardResponses }));
+  }
+  const say = (text: string) => ({ kind: "reply_text", text, replyTo: 99 });
+
+  describe("add", () => {
+    const add = (text: string, senderId: number, opts?: Parameters<typeof run>[3]) =>
+      run("add_forward_reaction", text, senderId, opts);
+    const GIF = "Кицюня, додай реакцію на канал кіт.гіф";
+
+    it("is shared by all chats when the owner adds it", () => {
+      expect(add(GIF, OWNER)).toEqual([
+        { kind: "set_forward_response", chatId: 200, scope: "global", response: news },
+        say("Додала реакцію на канал «Новини» в усіх чатах"),
+      ]);
+    });
+
+    it.each([
+      ["moderator", MODERATOR],
+      ["plain chat admin", CHAT_ADMIN],
+    ])("stays in this chat when a %s adds it", (_who, senderId) => {
+      expect(add(GIF, senderId)).toEqual([
+        { kind: "set_forward_response", chatId: 200, scope: "chat", response: news },
+        say("Додала реакцію на канал «Новини» у цьому чаті"),
+      ]);
+    });
+
+    it("is not a command for an ordinary member", () => {
+      expect(add(GIF, MEMBER)).toBeNull();
+    });
+
+    it("takes a sticker, an uppercase extension and a channel without a title", () => {
+      expect(add("Кицюня, додай реакцію на канал пес.стікер", OWNER)?.[0]).toMatchObject({
+        response: { type: "sticker", fileId: "S" },
+      });
+      const replyTo = { ...fwd, forwardOrigin: { kind: "channel" as const, chatId: -1005 } };
+      const result = add("Кицюня, додай реакцію на канал кіт.ГІФ", OWNER, { replyTo });
+      // toStrictEqual: ключа title у відповіді взагалі немає.
+      expect(result?.[0]).toStrictEqual({
+        kind: "set_forward_response",
+        chatId: 200,
+        scope: "global",
+        response: { channelId: -1005, type: "gif", fileId: "G" },
+      });
+      expect(result?.[1]).toEqual(say("Додала реакцію на канал -1005 в усіх чатах"));
+    });
+
+    it("says «Замінила» only when the same scope already has one", () => {
+      expect(add(GIF, OWNER, { forwardResponses: reactions([news]) })?.[1]).toEqual(
+        say("Замінила реакцію на канал «Новини» в усіх чатах"),
+      );
+      expect(add(GIF, CHAT_ADMIN, { forwardResponses: reactions([news]) })?.[1]).toEqual(
+        say("Додала реакцію на канал «Новини» у цьому чаті"),
+      );
+      expect(add(GIF, CHAT_ADMIN, { forwardResponses: reactions([], [news]) })?.[1]).toEqual(
+        say("Замінила реакцію на канал «Новини» у цьому чаті"),
+      );
+    });
+
+    it("warns the owner that this chat has its own reaction", () => {
+      expect(add(GIF, OWNER, { forwardResponses: reactions([], [news]) })?.[1]).toEqual(
+        say(
+          "Додала реакцію на канал «Новини» в усіх чатах. Але в цьому чаті діє своя, від його адміна",
+        ),
+      );
+    });
+
+    it("asks to save an unknown name first", () => {
+      expect(add("Кицюня, додай реакцію на канал нема.гіф", CHAT_ADMIN)).toEqual([
+        say(
+          "Не знаю нема.гіф. Спершу запиши: «Кицюня, запиши як нема.гіф» у відповідь на гіфку чи стікер.",
+        ),
+      ]);
+    });
+
+    it("asks to reply to a channel forward", () => {
+      const expected = [say("Відповідай цією командою на повідомлення, переслане з каналу.")];
+      expect(add(GIF, OWNER, { replyTo: null })).toEqual(expected);
+      const plain = { messageId: 50, authorId: 9, authorName: "x" };
+      expect(add(GIF, OWNER, { replyTo: plain })).toEqual(expected);
+    });
+  });
+
+  describe("remove", () => {
+    const remove = (senderId: number, forwardResponses?: ForwardResponses) =>
+      run("remove_forward_reaction", "Кицюня, прибери реакцію з каналу", senderId, {
+        ...(forwardResponses ? { forwardResponses } : {}),
+      });
+    const removed = (scope: "global" | "chat") => ({
+      kind: "remove_forward_response",
+      chatId: 200,
+      channelId: -1005,
+      scope,
+    });
+
+    it("lets a chat admin remove only the chat's own reaction", () => {
+      expect(remove(CHAT_ADMIN, reactions([], [news]))).toEqual([
+        removed("chat"),
+        say("Прибрала реакцію з каналу «Новини» у цьому чаті"),
+      ]);
+      expect(remove(CHAT_ADMIN, reactions([news], [news]))).toEqual([
+        removed("chat"),
+        say(
+          "Прибрала реакцію з каналу «Новини» у цьому чаті. Тепер тут діє спільна, від адміна бота",
+        ),
+      ]);
+    });
+
+    it("does not let a chat admin remove a shared reaction", () => {
+      expect(remove(CHAT_ADMIN, reactions([news]))).toEqual([
+        say(
+          "Цю реакцію поставив адмін бота для всіх чатів, це не мені знімати. Можеш додати свою, вона тут переважить.",
+        ),
+      ]);
+    });
+
+    it("lets the owner remove both the shared and this chat's reaction", () => {
+      expect(remove(OWNER, reactions([news], [news]))).toEqual([
+        removed("global"),
+        removed("chat"),
+        say("Прибрала реакцію з каналу «Новини» в усіх чатах"),
+      ]);
+      expect(remove(OWNER, reactions([], [news]))).toEqual([
+        removed("chat"),
+        say("Прибрала реакцію з каналу «Новини» у цьому чаті"),
+      ]);
+    });
+
+    it("says when there is nothing to remove", () => {
+      const expected = [say("Для цього каналу реакції немає")];
+      expect(remove(OWNER)).toEqual(expected);
+      expect(remove(CHAT_ADMIN)).toEqual(expected);
+    });
+
+    it("is not a command for an ordinary member", () => {
+      expect(remove(MEMBER, reactions([news], [news]))).toBeNull();
+    });
+
+    it("matches only the exact phrase terminator", () => {
+      const { pattern } = findRule("remove_forward_reaction");
+      expect(pattern.test("Кицюня, прибери реакцію з каналу!")).toBe(true);
+      expect(pattern.test("Кицюня, прибери реакцію з каналубу")).toBe(false);
+    });
+  });
+
+  describe("list", () => {
+    const list = (senderId: number, forwardResponses?: ForwardResponses) =>
+      run("list_forward_reactions", "Кицюня, реакції на канали", senderId, {
+        ...(forwardResponses ? { forwardResponses } : {}),
+      });
+
+    it("shows this chat's reactions and the shared ones they do not override", () => {
+      const own = { channelId: -1005, type: "sticker" as const, fileId: "GONE", title: "Новини" };
+      expect(list(CHAT_ADMIN, reactions([news, untitled], [own]))).toEqual([
+        say("Лише в цьому чаті:\n«Новини»: стікер без назви\nВ усіх чатах:\n-1006: кіт.гіф"),
+      ]);
+    });
+
+    it("says when there are none, and is not a command for a member", () => {
+      expect(list(OWNER)).toEqual([say("На канали поки не реагую.")]);
+      expect(list(MEMBER)).toBeNull();
+    });
+  });
+
+  describe("forget hint", () => {
+    const forgetGif = (forwardResponses: ForwardResponses) =>
+      run("forget_gif", "Кицюня, забудь кіт.гіф", MODERATOR, { forwardResponses })?.[1];
+
+    it("names each channel that still uses the file, once", () => {
+      expect(forgetGif(reactions([news]))).toEqual(
+        say("Забула, але на пости з каналу «Новини» й далі відповідаю цією гіфкою"),
+      );
+      expect(forgetGif(reactions([news, untitled], [news]))).toEqual(
+        say("Забула, але на пости з каналів «Новини», -1006 й далі відповідаю цією гіфкою"),
+      );
+    });
+
+    it("stays plain «Забула» when no channel uses the file", () => {
+      expect(forgetGif(reactions([{ ...news, fileId: "OTHER" }]))).toEqual(say("Забула"));
+    });
+
+    it("works for stickers", () => {
+      const forwardResponses = reactions([{ ...news, type: "sticker", fileId: "S" }]);
+      expect(
+        run("forget_sticker", "Кицюня, забудь пес.стікер", OWNER, { forwardResponses })?.[1],
+      ).toEqual(say("Забула, але на пости з каналу «Новини» й далі відповідаю цим стікером"));
+    });
+  });
+
+  it("makes the shell fetch chat admins for every command they may use", () => {
+    for (const text of [
+      "Кицюня, додай реакцію на канал кіт.гіф",
+      "Кицюня прибери реакцію з каналу",
+      "Кицюня, реакції на канали",
+      "Кицюня, забудь кіт.гіф",
+      "Кицюня, ігноруй",
+      "Кицюня, онови профілі",
+    ]) {
+      expect(CHAT_ADMIN_COMMAND_RE.test(text), text).toBe(true);
+    }
+    expect(CHAT_ADMIN_COMMAND_RE.test("Кицюня, як справи?")).toBe(false);
   });
 });
 

@@ -28,11 +28,14 @@ export type ReplyContext = {
   photoFileId?: string;
   photoUniqueId?: string;
   mediaGroupId?: string;
+  // Якщо повідомлення, на яке відповіли, переслане з каналу.
+  forwardOrigin?: ForwardOrigin;
 };
 
 export type ForwardOrigin = {
   kind: "channel";
   chatId: number;
+  title?: string;
 };
 
 export type MessageKind = "text" | "animation" | "sticker" | "photo" | "forward" | "other";
@@ -49,6 +52,20 @@ export type Action =
   | { kind: "leave_chat"; chatId: number; replyTo: number; replyChatId: number }
   | { kind: "register_dynamic_rule"; spec: DynamicRuleSpec }
   | { kind: "forget_dynamic_rule"; pattern: string }
+  // Реакція на пересилання з каналу: записати (або замінити) і прибрати.
+  // Адмін бота — для всіх чатів, адмін чату — лише для свого.
+  | {
+      kind: "set_forward_response";
+      chatId: number;
+      scope: ForwardResponseScope;
+      response: ForwardResponse;
+    }
+  | {
+      kind: "remove_forward_response";
+      chatId: number;
+      scope: ForwardResponseScope;
+      channelId: number;
+    }
   | { kind: "discipline_with_random_insult"; replyTo: number }
   | { kind: "report_user_rate_status"; userId: number; replyTo: number }
   | { kind: "opt_out_profile"; userId: number; replyTo: number }
@@ -161,6 +178,22 @@ export type DynamicRuleSpec = {
   fileId: string;
 };
 
+export type ForwardResponse = {
+  channelId: number;
+  type: "gif" | "sticker";
+  fileId: string;
+  // Назва каналу на момент додавання; у перенесених із коду рядках її немає.
+  title?: string;
+};
+
+export type ForwardResponseScope = "global" | "chat";
+
+// Канал -> чим відповідати на пересланий звідти пост. chat — реакції поточного
+// чату, вони переважають global.
+export type ForwardResponses = Readonly<
+  Record<ForwardResponseScope, ReadonlyMap<number, ForwardResponse>>
+>;
+
 export type Policy = {
   adminUserId?: number;
   botUserId?: number;
@@ -181,4 +214,5 @@ export type State = {
   optedOutUserIds: ReadonlySet<number>;
   // Кого Кицюня ігнорує повністю. Для них працює лише «забудь мене».
   ignoredUserIds: ReadonlySet<number>;
+  forwardResponses: ForwardResponses;
 };
