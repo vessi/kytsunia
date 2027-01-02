@@ -85,6 +85,10 @@ export type Action =
   // Пригадати з історії чату (пошук по збережених повідомленнях). query
   // порожній, коли пригадувати треба за повідомленням, на яке відповіли.
   | { kind: "invoke_chat_recall"; replyTo: number; query: string }
+  // Відповідь із розширеним вікном історії (адміни чату). untilMsgId —
+  // повідомлення, на яке відповіли командою: вікно йде назад від нього, разом із
+  // ним. Без нього — від самої команди. Клампить shell.
+  | { kind: "invoke_context_reply"; replyTo: number; count: number; untilMsgId?: number }
   // Оголошення в усі чати: текст як є або переказ моделлю в персоні кожного чату.
   | { kind: "announce"; replyTo: number; text: string; inPersona: boolean }
   // Чи отримує цей чат оголошення.

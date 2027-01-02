@@ -103,6 +103,8 @@ function photoMarker(count: number, notes: readonly string[]): string {
 export function renderTranscript(
   rows: readonly RecentMessageRow[],
   describe: (uniqueId: string) => string | null = () => null,
+  // Початок рядка перед двокрапкою; «Кицюня, контекст» додає номери й відповіді.
+  label: (row: RecentMessageRow, index: number) => string = (row) => row.senderName,
 ): string {
   const lines: string[] = [];
   let currentDay: string | null = null;
@@ -110,7 +112,7 @@ export function renderTranscript(
   // кожному — це 10% транскрипту, а дайджесту вистачає й грубої сітки.
   let currentHour: string | null = null;
 
-  for (const row of rows) {
+  for (const [i, row] of rows.entries()) {
     const day = formatKyivDate(row.ts);
     if (day !== currentDay) {
       lines.push(`--- ${day} ---`);
@@ -125,7 +127,7 @@ export function renderTranscript(
     const hour = time.slice(0, 2);
     const stamp = hour === currentHour ? "" : `[${time}] `;
     currentHour = hour;
-    lines.push(`${stamp}${row.senderName}: ${marker}${row.text}`.trimEnd());
+    lines.push(`${stamp}${label(row, i)}: ${marker}${row.text}`.trimEnd());
   }
 
   return lines.join("\n");

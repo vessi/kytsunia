@@ -34,7 +34,7 @@ export function execRule(rule: FixedRule, text: string): RegExpExecArray | null 
  * точну роблять правила. Команда, якої тут немає, адмінам чату не працюватиме.
  */
 export const CHAT_ADMIN_COMMAND_RE =
-  /(К|к)ицюн(я|ю|е|і)(?:\s*,\s*|\s+)(не ігноруй|ігноруй|кого ігноруєш|онови профілі|забудь .+\.(гіф|стікер)|додай реакцію на канал|прибери реакцію з каналу|реакції на канали)/i;
+  /(К|к)ицюн(я|ю|е|і)(?:\s*,\s*|\s+)(не ігноруй|ігноруй|кого ігноруєш|онови профілі|забудь .+\.(гіф|стікер)|додай реакцію на канал|прибери реакцію з каналу|реакції на канали|контекст)/i;
 
 type ActorRole = "owner" | "moderator" | "chat_admin" | "none";
 
@@ -504,6 +504,36 @@ export const fixedRules: FixedRule[] = [
         return [{ kind: "reply_text", text: "Що пригадати?", replyTo: input.messageId }];
       }
       return [{ kind: "invoke_chat_recall", replyTo: input.messageId, query }];
+    },
+  },
+  {
+    // «Кицюня, контекст 300. Хто тут правий?» — відповідь із вікном у 300
+    // повідомлень. У відповідь на повідомлення — вікно закінчується на ньому.
+    // Без питання — коментар до того, на чому вікно закінчується. Голе
+    // «контекст» — підказка; «контекст тут інший» — звичайна розмова, її веде
+    // модель. Адмін бота або будь-який адмін чату.
+    name: "context_reply",
+    pattern:
+      /(К|к)ицюн(я|ю|е|і), контекст(?:\s+(\d+)(?:\s+повідомлен(?:ь|ня))?(?:[\s,:;!?.]+[\s\S]*)?|[\s!?.]*)$/i,
+    produce: (input, match, state) => {
+      if (actorRole(input, state) === "none") return null;
+      if (!match[3]) {
+        return [
+          {
+            kind: "reply_text",
+            text: "Скільки повідомлень узяти? Наприклад: «Кицюня, контекст 300. Хто тут правий?»",
+            replyTo: input.messageId,
+          },
+        ];
+      }
+      return [
+        {
+          kind: "invoke_context_reply",
+          replyTo: input.messageId,
+          count: Number.parseInt(match[3], 10),
+          ...(input.replyTo ? { untilMsgId: input.replyTo.messageId } : {}),
+        },
+      ];
     },
   },
   {

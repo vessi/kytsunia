@@ -66,6 +66,9 @@ function row(overrides: Partial<RecentMessageRow> = {}): RecentMessageRow {
     kind: "text",
     photos: [],
     mediaGroupId: null,
+    replyToId: null,
+    replyToAuthorName: null,
+    memberIds: [1],
     ...overrides,
   };
 }

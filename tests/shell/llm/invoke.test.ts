@@ -153,6 +153,9 @@ function makeBaseDeps(overrides: Partial<InvokeLlmDeps> = {}): InvokeLlmDeps {
     recallMaxUses: 4,
     recallWeight: 2,
     recallPrompt: "RECALL",
+    contextMaxCount: 1000,
+    contextMessagesPerSlot: 250,
+    contextPrompt: "CONTEXT",
     factcheckPrompt: "FACTCHECK",
     ...overrides,
   };
@@ -1871,5 +1874,89 @@ describe("invokeLlmReply: own replies outside the window", () => {
     const r = await run([NOW - 7 * HOUR]);
     expect(r.all).not.toContain("власна0");
     expect(r.all).not.toContain("Твої власні репліки");
+  });
+});
+
+describe("invokeLlmReply: extended context", () => {
+  const opened: InvokeLlmDeps[] = [];
+
+  afterEach(() => {
+    for (const d of opened.splice(0)) d.db.close();
+  });
+
+  // 30 повідомлень: «m1»…«m30», парні пише Кицюня.
+  function contextDeps(overrides: Partial<InvokeLlmDeps> = {}): InvokeLlmDeps {
+    const deps = makeBaseDeps({ model: "claude-sonnet-5", ...overrides });
+    opened.push(deps);
+    const append = makeMessageAppender(deps.db);
+    for (let i = 1; i <= 30; i++) {
+      append({
+        chatId: 1,
+        messageId: i,
+        ts: 900_000 + i,
+        senderId: i % 2 ? 5 : 9999,
+        senderName: i % 2 ? "Оля" : "Кицюня",
+        text: `m${i}.`,
+        kind: "text",
+      });
+    }
+    return deps;
+  }
+
+  function blocks(system: SystemContent | undefined) {
+    if (!Array.isArray(system)) throw new Error("system must be blocks");
+    return system;
+  }
+
+  it("reads back from the replied message, inclusive, and shows nothing newer", async () => {
+    const { client, calls } = makeFakeLlm();
+    const { ctx } = makeCtx({ text: "Кицюня, контекст 15. Хто правий?" });
+    await invokeLlmReply(ctx, 999, contextDeps({ llmClient: client }), {
+      context: { count: 15, untilMsgId: 20 },
+    });
+
+    const system = blocks(calls[0]?.system);
+    const all = system.map((b) => b.text).join("\n");
+    expect(all.match(/m\d+\./g)).toEqual(Array.from({ length: 15 }, (_, i) => `m${i + 6}.`));
+    expect(calls[0]?.content).toBe("Andriy: Кицюня, контекст 15. Хто правий?");
+    // Персона та сама, що й у звичайній відповіді, а історія — без кешу.
+    expect(system[0]).toMatchObject({ text: "P", cache_control: { type: "ephemeral" } });
+    expect(system.at(-1)?.text).toContain("CONTEXT");
+    expect(system.at(-1)?.cache_control).toBeUndefined();
+  });
+
+  it("reads back from the command when it is not a reply", async () => {
+    const { client, calls } = makeFakeLlm();
+    const { ctx } = makeCtx({ text: "Кицюня, контекст 3" });
+    await invokeLlmReply(ctx, 999, contextDeps({ llmClient: client }), { context: { count: 3 } });
+    const all = blocks(calls[0]?.system)
+      .map((b) => b.text)
+      .join("\n");
+    expect(all.match(/m\d+\./g)).toEqual(["m28.", "m29.", "m30."]);
+  });
+
+  it("caps the count, says so, and keeps the note out of history", async () => {
+    const { ctx, reply } = makeCtx({ text: "Кицюня, контекст 5000" });
+    const deps = contextDeps();
+    await invokeLlmReply(ctx, 999, deps, { context: { count: 5000 } });
+    expect(reply.mock.calls[0]?.[0]).toBe("ok\n\n(Більше 1000 повідомлень за раз не читаю.)");
+    expect(deps.appendMessage).toHaveBeenCalledWith(expect.objectContaining({ text: "ok" }));
+    expect(deps.llmCallStore.record).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "ok", weight: 5 }),
+    );
+  });
+
+  it("refuses plainly when the remaining limit is smaller than the weight", async () => {
+    const { client, calls } = makeFakeLlm();
+    const { ctx, reply } = makeCtx({ text: "Кицюня, контекст 1000" });
+    const deps = contextDeps({ llmClient: client });
+    vi.mocked(deps.llmCallStore.checkUserRate).mockReturnValue({
+      used: 12,
+      limit: 15,
+      allowed: true,
+    });
+    await invokeLlmReply(ctx, 999, deps, { context: { count: 1000 } });
+    expect(calls).toHaveLength(0);
+    expect(reply.mock.calls[0]?.[0]).toContain("Контекст на 1000 повідомлень коштує 5 звичайних");
   });
 });

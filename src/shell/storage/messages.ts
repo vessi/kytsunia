@@ -64,6 +64,12 @@ export type RecentMessageRow = {
   // Для одиночного фото — один елемент. Для тексту без фото — порожній масив.
   photos: ReadonlyArray<{ fileId: string; uniqueId: string }>;
   mediaGroupId: string | null;
+  // На що це відповідь. msg_id може вказувати й на фото-сіблінга альбому, тому
+  // для пошуку цілі серед рядків є memberIds.
+  replyToId: number | null;
+  replyToAuthorName: string | null;
+  // Усі msg_id логічного повідомлення: один, а в альбому — по одному на фото.
+  memberIds: readonly number[];
 };
 
 interface RawRow {
@@ -76,6 +82,8 @@ interface RawRow {
   photo_file_id: string | null;
   photo_unique_id: string | null;
   media_group_id: string | null;
+  reply_to_id: number | null;
+  reply_to_author_name: string | null;
 }
 
 /**
@@ -93,6 +101,9 @@ export function getRecentMessages(
   excludeMsgId?: number,
   // Лише повідомлення з msg_id більшим за це (для якореного вікна).
   afterMsgId = 0,
+  // Лише повідомлення з msg_id не більшим за це: вікно назад від довільного
+  // повідомлення, разом із ним.
+  untilMsgId = Number.MAX_SAFE_INTEGER,
 ): RecentMessageRow[] {
   // Беремо «лідерів» альбомів і одинаків. Лідер альбому — рядок з мінімальним
   // msg_id у групі: саме на ньому зазвичай caption.
@@ -100,11 +111,13 @@ export function getRecentMessages(
   // фото-сіблінгів і обрізав би текст.
   const rawStmt = db.prepare(`
     SELECT ts, msg_id, sender_id, sender_name, text, kind,
-           photo_file_id, photo_unique_id, media_group_id
+           photo_file_id, photo_unique_id, media_group_id,
+           reply_to_id, reply_to_author_name
     FROM messages
     WHERE chat_id = ?
       AND msg_id != ?
       AND msg_id > ?
+      AND msg_id <= ?
       AND (text != '' OR photo_file_id IS NOT NULL)
     ORDER BY ts DESC
     LIMIT ?
@@ -112,7 +125,13 @@ export function getRecentMessages(
 
   // Запас в 5x грубо покриває альбоми до 5 фото; при більших — другий проход добере.
   const fetchLimit = Math.max(limit * 5, limit + 20);
-  const raw = rawStmt.all(chatId, excludeMsgId ?? 0, afterMsgId, fetchLimit) as RawRow[];
+  const raw = rawStmt.all(
+    chatId,
+    excludeMsgId ?? 0,
+    afterMsgId,
+    untilMsgId,
+    fetchLimit,
+  ) as RawRow[];
 
   // Згортаємо в логічні повідомлення: по media_group_id (для альбомів) або по
   // msg_id (для одинаків).
@@ -143,7 +162,8 @@ export function getRecentMessages(
     const placeholders = partialGroupIds.map(() => "?").join(",");
     const siblingStmt = db.prepare(`
       SELECT ts, msg_id, sender_id, sender_name, text, kind,
-             photo_file_id, photo_unique_id, media_group_id
+             photo_file_id, photo_unique_id, media_group_id,
+             reply_to_id, reply_to_author_name
       FROM messages
       WHERE chat_id = ? AND media_group_id IN (${placeholders})
       ORDER BY msg_id ASC
@@ -193,6 +213,9 @@ export function getRecentMessages(
       kind: head.kind,
       photos,
       mediaGroupId: head.media_group_id,
+      replyToId: head.reply_to_id,
+      replyToAuthorName: head.reply_to_author_name,
+      memberIds: sorted.map((r) => r.msg_id),
     };
   });
 

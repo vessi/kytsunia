@@ -881,6 +881,21 @@ async function executeOne(action: Action, ctx: Context, deps: ExecuteDeps): Prom
       });
       return;
 
+    case "invoke_context_reply": {
+      // У темах форуму Telegram ставить «відповіддю» на створення теми кожне
+      // повідомлення без реплаю: це не точка відліку.
+      const isTopicRoot = ctx.message?.reply_to_message?.forum_topic_created !== undefined;
+      await invokeLlmReply(ctx, action.replyTo, deps.invokeLlmDeps, {
+        context: {
+          count: action.count,
+          ...(action.untilMsgId !== undefined && !isTopicRoot
+            ? { untilMsgId: action.untilMsgId }
+            : {}),
+        },
+      });
+      return;
+    }
+
     case "invoke_digest":
       await invokeDigest(ctx, action.replyTo, action.count, deps.invokeDigestDeps);
       return;

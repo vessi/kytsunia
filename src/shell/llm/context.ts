@@ -42,6 +42,10 @@ export type RequestOptions = {
   // Власні недавні репліки, які вже випали з вікна історії: без них Кицюня
   // заперечує сказане пів години тому. Ідуть у некешований хвіст.
   ownReplies?: readonly OwnReply[];
+  // Готовий блок розширеного контексту («Кицюня, контекст 300») замість recent.
+  // Іде в некешований хвіст: вікно щоразу інше, а персона й блок чату перед ним
+  // читаються з того самого кешу, що й для звичайних відповідей.
+  extendedContext?: string;
 };
 
 export type OwnReply = { ts: number; text: string; replyToAuthorName: string | null };
@@ -140,7 +144,7 @@ export function buildLlmRequest(
   //   [2] стабільний префікс історії — незмінний між кроками якоря, кешуємо.
   //   [3] новіші повідомлення + час + гілка — мінливий хвіст, без кешу.
   // Порожні блоки не додаємо, щоб не платити за порожній text.
-  const tailSections: string[] = [];
+  const tailSections: string[] = opts.extendedContext ? [opts.extendedContext] : [];
   if (nowMs !== undefined) {
     tailSections.push(`Зараз ${formatKyivNow(nowMs)} за київським часом.`);
   }

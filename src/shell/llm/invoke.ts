@@ -1,5 +1,5 @@
 import type { Context } from "grammy";
-import { splitForTelegram } from "../chunks.js";
+import { splitForTelegram, TELEGRAM_MAX_CHARS } from "../chunks.js";
 import type { Logger } from "../logger.js";
 import type { AdaptationStore } from "../storage/chat-adaptations.js";
 import type { ChatSettingsStore } from "../storage/chat-settings.js";
@@ -19,6 +19,7 @@ import type { AbuseGuard } from "./abuse-guard.js";
 import { type CacheTtl, type LlmClient, type ReplySource, webSearchTool } from "./anthropic.js";
 import { buildLlmRequest, type RecentMessage } from "./context.js";
 import type { PhotoDescriber } from "./describe-photo.js";
+import { clampContextCount, contextWeight, renderThreadedTranscript } from "./extended-context.js";
 import { checkLimits } from "./limits.js";
 import { displayWithHandle } from "./names.js";
 import { collectChatProfiles } from "./profiles.js";
@@ -90,6 +91,11 @@ export type InvokeLlmDeps = {
   recallMaxUses: number;
   recallWeight: number;
   recallPrompt: string;
+  // «Кицюня, контекст 300. …»: стеля повідомлень, скільки їх на один слот
+  // ліміту і пояснення формату історії для моделі.
+  contextMaxCount: number;
+  contextMessagesPerSlot: number;
+  contextPrompt: string;
 };
 
 export type SearchMode = "search" | "factcheck";
@@ -101,6 +107,9 @@ export type InvokeLlmOptions = {
   // Пригадати з історії чату. query порожній, коли пригадувати треба за
   // повідомленням, на яке відповіли.
   recall?: { query: string };
+  // Розширене вікно історії замість звичайного. Закінчується на untilMsgId
+  // (разом із ним), а без нього — перед самою командою.
+  context?: { count: number; untilMsgId?: number };
 };
 
 const RATE_LIMIT_REPLIES = [
@@ -111,6 +120,9 @@ const RATE_LIMIT_REPLIES = [
 
 // З пошуком у бюджет відповіді входять ще й запити до пошуку — додаємо зверху.
 const SEARCH_EXTRA_TOKENS = 512;
+
+// Над сотнями повідомлень модель думає довше, а роздуми йдуть у той самий бюджет.
+const CONTEXT_EXTRA_TOKENS = 2000;
 
 // Скільки останніх власних реплік і за який час модель бачить завжди, навіть
 // коли вони випали з вікна історії.
@@ -285,7 +297,15 @@ export async function invokeLlmReply(
       ? `Кицюня, ${command}: ${query}`
       : (ctx.message?.text ?? ctx.message?.caption ?? "");
   // Відповідь з пошуком дорожча за звичайну, тож і в лімітах важить більше.
-  const weight = search ? deps.searchWeight : recall ? deps.recallWeight : 1;
+  const context = options.context;
+  const contextCount = context ? clampContextCount(context.count, deps.contextMaxCount) : 0;
+  const weight = search
+    ? deps.searchWeight
+    : recall
+      ? deps.recallWeight
+      : context
+        ? contextWeight(contextCount, deps.contextMessagesPerSlot)
+        : 1;
 
   if (search && !deps.searchEnabled) {
     await ctx.reply("Пошук зараз вимкнений.", { reply_to_message_id: replyTo });
@@ -324,7 +344,7 @@ export async function invokeLlmReply(
     // пари повідомлень звучало б дивно.
     if (limits === "user_short") {
       await ctx.reply(
-        `${recall ? "Пригадування" : factcheck ? "Фактчек" : "Пошук"} коштує ${weight} звичайних відповідей, а в тебе стільки нема.`,
+        `${context ? `Контекст на ${contextCount} повідомлень` : recall ? "Пригадування" : factcheck ? "Фактчек" : "Пошук"} коштує ${weight} звичайних відповідей, а в тебе стільки нема.`,
         { reply_to_message_id: replyTo },
       );
       return;
@@ -377,20 +397,23 @@ export async function invokeLlmReply(
     // 5. Зібрати recent context (логічні повідомлення з альбомами вже згрупованими).
     // Якорене вікно: від recentContextSize до 2x повідомлень, стабільне між
     // кроками, щоб блок історії читався з кешу.
-    const { rows: recentRows, stableCount: recentStableCount } = getAnchoredRecentWindow(
-      deps.db,
-      chatId,
-      deps.recentContextSize,
-      replyTo,
-    );
+    const { rows: recentRows, stableCount: recentStableCount } = context
+      ? {
+          rows: getRecentMessages(deps.db, chatId, contextCount, replyTo, 0, context.untilMsgId),
+          stableCount: 0,
+        }
+      : getAnchoredRecentWindow(deps.db, chatId, deps.recentContextSize, replyTo);
     const inWindow = new Set(recentRows.map((r) => r.msgId));
-    const ownReplies = getOwnRecentReplies(
-      deps.db,
-      chatId,
-      deps.botUserId,
-      OWN_REPLIES_COUNT,
-      deps.now() - OWN_REPLIES_WINDOW_MS,
-    ).filter((r) => !inWindow.has(r.msgId));
+    // З розширеним вікном не додаємо: новіше за його кінець модель не бачить.
+    const ownReplies = context
+      ? []
+      : getOwnRecentReplies(
+          deps.db,
+          chatId,
+          deps.botUserId,
+          OWN_REPLIES_COUNT,
+          deps.now() - OWN_REPLIES_WINDOW_MS,
+        ).filter((r) => !inWindow.has(r.msgId));
     // Усі профілі чату, не лише авторів останніх повідомлень: інакше «що
     // думаєш про Олю?» приходить без Олі, щойно вона хвилину помовчала.
     const profiles = collectChatProfiles(deps.regularsStore, chatId, deps.botUserId);
@@ -454,6 +477,7 @@ export async function invokeLlmReply(
     const describeCtx = { chatId, userId, userName };
     let describeBudget = deps.visionEnabled ? deps.describeMaxPerReply : 0;
     const notesByRow = new Map<number, string[]>();
+    const noteByPhoto = new Map<string, string>();
     for (let i = recentRows.length - 1; i >= 0; i--) {
       const row = recentRows[i];
       if (!row) continue;
@@ -464,17 +488,28 @@ export async function invokeLlmReply(
           allowGenerate: describeBudget > 0,
         });
         if (described?.generated) describeBudget -= 1;
-        if (described) notes.push(described.text);
+        if (described) {
+          notes.push(described.text);
+          noteByPhoto.set(photo.uniqueId, described.text);
+        }
       }
       notesByRow.set(i, notes);
     }
-    const recent: RecentMessage[] = recentRows.map((row, i) => ({
+    const historyRows = context ? [] : recentRows;
+    const recent: RecentMessage[] = historyRows.map((row, i) => ({
       senderName: displayWithHandle(row.senderName, deps.usernameOf(row.senderId)),
       text: row.text,
       photos: [],
       photoNotes: notesByRow.get(i) ?? [],
       photoCount: row.photos.length,
     }));
+    const extendedContext = context
+      ? `${deps.contextPrompt}\n\nІсторія чату, ${recentRows.length} повідомлень:\n${renderThreadedTranscript(
+          recentRows,
+          (id) => noteByPhoto.get(id) ?? null,
+          deps.usernameOf,
+        )}`
+      : undefined;
 
     // Інструкції адміна йдуть у блок чату (разом із профілями), щоб персона
     // лишалась спільним кешем для всіх чатів. Промпт пошуку — у персону: у
@@ -506,6 +541,7 @@ export async function invokeLlmReply(
         cacheTtl: deps.cacheTtl,
         recentStableCount,
         ownReplies,
+        ...(extendedContext ? { extendedContext } : {}),
       },
     );
 
@@ -536,7 +572,12 @@ export async function invokeLlmReply(
                 maxToolRounds: deps.recallMaxUses,
               },
             )
-          : await deps.llmClient.reply(system, userMessage, model, deps.replyMaxTokens);
+          : await deps.llmClient.reply(
+              system,
+              userMessage,
+              model,
+              deps.replyMaxTokens + (context ? CONTEXT_EXTRA_TOKENS : 0),
+            );
       const cost = deps.llmCallStore.costOf(model, reply);
 
       deps.llmCallStore.record({
@@ -559,6 +600,7 @@ export async function invokeLlmReply(
           photosSent: currentPhotos.length,
           searches: reply.webSearchRequests ?? 0,
           toolCalls: reply.toolCalls ?? 0,
+          ...(context ? { contextRequested: context.count, contextUsed: recentRows.length } : {}),
         },
         "llm reply ok",
       );
@@ -585,12 +627,15 @@ export async function invokeLlmReply(
       // Довга відповідь іде кількома повідомленнями, як дайджест. Джерела
       // дописуємо лише до останнього шматка й лише при надсиланні: в історію
       // вони не йдуть, щоб не засмічувати контекст.
-      const chunks = splitForTelegram(replyText);
+      // Так само, лише при надсиланні, кажемо про врізане число.
+      const capped = context !== undefined && context.count > contextCount;
+      const cappedNote = capped ? `\n\n(Більше ${contextCount} повідомлень за раз не читаю.)` : "";
+      const chunks = splitForTelegram(replyText, TELEGRAM_MAX_CHARS - cappedNote.length);
       const lastIdx = chunks.length - 1;
       const sentAll: Array<{ message_id: number; date: number }> = [];
       for (const [i, chunk] of chunks.entries()) {
         const isLast = i === lastIdx;
-        const outgoing = isLast ? withSources(chunk, sources) : chunk;
+        const outgoing = isLast ? withSources(chunk, sources) + cappedNote : chunk;
         sentAll.push(
           await ctx.reply(outgoing, {
             ...(i === 0 ? { reply_to_message_id: replyTo } : {}),

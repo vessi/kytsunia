@@ -23,6 +23,7 @@ import type { InvokeLlmDeps } from "./shell/llm/invoke.js";
 import {
   buildPersonaPrompt,
   DIGEST_PROMPT,
+  EXTENDED_CONTEXT_PROMPT,
   FACTCHECK_PROMPT,
   RECALL_PROMPT,
   SEARCH_PROMPT,
@@ -217,6 +218,9 @@ const invokeLlmDeps: InvokeLlmDeps = {
   recallMaxUses: config.KYTSUNIA_RECALL_MAX_USES,
   recallWeight: config.KYTSUNIA_RECALL_WEIGHT,
   recallPrompt: RECALL_PROMPT,
+  contextMaxCount: config.KYTSUNIA_CONTEXT_MAX_COUNT,
+  contextMessagesPerSlot: config.KYTSUNIA_CONTEXT_MESSAGES_PER_SLOT,
+  contextPrompt: EXTENDED_CONTEXT_PROMPT,
 };
 
 const invokeDigestDeps: InvokeDigestDeps = {

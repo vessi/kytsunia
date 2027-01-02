@@ -618,6 +618,7 @@ describe("fixedRules: channel reactions", () => {
       "Кицюня, забудь кіт.гіф",
       "Кицюня, ігноруй",
       "Кицюня, онови профілі",
+      "Кицюня контекст 300. Хто правий?",
     ]) {
       expect(CHAT_ADMIN_COMMAND_RE.test(text), text).toBe(true);
     }
@@ -1728,5 +1729,50 @@ describe("fixedRules: model_price", () => {
 
   it("falls through to the model for non-admins", () => {
     expect(first("Кицюня, ціна моделі 4/20/0.2", buildState())).toBeNull();
+  });
+});
+
+describe("fixedRules: context_reply", () => {
+  const rule = findRule("context_reply");
+  const asAdmin = buildState({ policy: { chatAdminUserIds: new Set([300]) } });
+  const run = (text: string, state = asAdmin, over: Partial<MessageInput> = {}) => {
+    const m = execRule(rule, text);
+    return m ? rule.produce(buildInput({ text, ...over }), m, state) : "no match";
+  };
+
+  it.each([
+    ["Кицюня, контекст 300. Хто тут правий?", 300],
+    ["Кицюня контекст 50 хто правий", 50],
+    ["Кицюня, контекст 300 повідомлень, про що сперечались?\nі чому", 300],
+    ["Кицюня, контекст 5000", 5000],
+  ])("%s", (text, count) => {
+    expect(run(text)).toEqual([{ kind: "invoke_context_reply", replyTo: 100, count }]);
+  });
+
+  it("anchors the window to the replied message", () => {
+    const replyTo = { messageId: 42, authorId: 1, authorName: "Оля" };
+    expect(run("Кицюня, контекст 300", asAdmin, { replyTo })).toEqual([
+      { kind: "invoke_context_reply", replyTo: 100, count: 300, untilMsgId: 42 },
+    ]);
+  });
+
+  it("hints at the format when there is no number", () => {
+    expect(run("Кицюня, контекст")).toEqual([
+      expect.objectContaining({ kind: "reply_text", text: expect.stringContaining("Скільки") }),
+    ]);
+  });
+
+  it.each([
+    "Кицюня, контекст тут інший",
+    "Кицюня, контекст 2026-го року",
+    "Кицюня, контекстно",
+  ])("leaves «%s» to the model", (text) => {
+    expect(run(text)).toBe("no match");
+  });
+
+  it("is for the bot owner and chat admins only", () => {
+    const text = "Кицюня, контекст 300. Хто правий?";
+    expect(run(text, buildState())).toBeNull();
+    expect(run(text, buildState({ policy: { adminUserId: 300 } }))).toHaveLength(1);
   });
 });

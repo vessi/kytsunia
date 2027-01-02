@@ -138,6 +138,11 @@ const envSchema = z.object({
   KYTSUNIA_RECALL_MAX_USES: envValue(z.coerce.number().int().positive().default(4)),
   // Скільки слотів добового ліміту зʼїдає відповідь із пригадуванням.
   KYTSUNIA_RECALL_WEIGHT: envValue(z.coerce.number().int().positive().default(2)),
+  // «Кицюня, контекст 300. …»: стеля на кількість повідомлень. 1000 ≈ 40-50k
+  // вхідних токенів.
+  KYTSUNIA_CONTEXT_MAX_COUNT: envValue(z.coerce.number().int().positive().default(1000)),
+  // Вага такої відповіді: 1 + слот за кожні стільки повідомлень (300 → 3, 1000 → 5).
+  KYTSUNIA_CONTEXT_MESSAGES_PER_SLOT: envValue(z.coerce.number().int().positive().default(250)),
   // Самоеволюція промпту під чат. Вмикається командою на чат; цей прапорець —
   // лише аварійний вимикач для всіх чатів одразу.
   KYTSUNIA_EVOLVE_ENABLED: envValue(
